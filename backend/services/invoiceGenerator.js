@@ -200,7 +200,7 @@ const generateInvoicePDF = async (orderId) => {
   yPos += 12;
   doc.font('Helvetica').fillColor('#666666').text(`Payment:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#000000').text(` ${order.payment_method.toUpperCase()}`, { align: 'right' });
   
-  // Add payment details if paid
+  // Add payment details based on status
   if (order.payment_status === 'paid' && order.payment_method !== 'cod') {
     yPos += 12;
     doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#27AE60').text(` PAID`, { align: 'right' });
@@ -214,6 +214,9 @@ const generateInvoicePDF = async (orderId) => {
   } else if (order.payment_status === 'paid' && order.payment_method === 'cod') {
     yPos += 12;
     doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#27AE60').text(` PAID ON DELIVERY`, { align: 'right' });
+  } else if (order.payment_status === 'unpaid') {
+    yPos += 12;
+    doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#E74C3C').text(` UNPAID`, { align: 'right' });
   } else {
     yPos += 12;
     doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#F39C12').text(` PENDING`, { align: 'right' });
@@ -319,8 +322,10 @@ const generateInvoicePDF = async (orderId) => {
   // ════════════════════════════════════════════════════════════════════════════
   
   yPos += 30;
-  const statusText = order.payment_status === 'paid' ? 'PAID' : 'PENDING';
-  const statusColor = order.payment_status === 'paid' ? '#27AE60' : '#F39C12';
+  const statusText = order.payment_status === 'paid' ? 'PAID' : 
+                     order.payment_status === 'unpaid' ? 'UNPAID' : 'PENDING';
+  const statusColor = order.payment_status === 'paid' ? '#27AE60' : 
+                      order.payment_status === 'unpaid' ? '#E74C3C' : '#F39C12';
   
   doc.fontSize(10).font('Helvetica-Bold').fillColor(statusColor);
   doc.text(`Payment Status: ${statusText}`, 400, yPos);

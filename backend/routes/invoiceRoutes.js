@@ -17,7 +17,8 @@ const {
   adminSendInvoice,
   adminGetInvoiceStats,
   adminUpdateCompanySettings,
-  adminGetCompanySettings
+  adminGetCompanySettings,
+  adminUpdatePaymentStatus
 } = require('../controllers/invoiceController');
 const { auth, requireRole } = require('../middleware/auth');
 
@@ -69,5 +70,8 @@ router.get('/admin/stats', auth, adminOnly, adminGetInvoiceStats);
 // Company settings management
 router.get('/admin/settings', auth, adminOnly, adminGetCompanySettings);
 router.put('/admin/settings', auth, adminOnly, adminUpdateCompanySettings);
+
+// Update payment status (mark COD as paid/unpaid)
+router.put('/admin/payment-status/:orderId', auth, adminOnly, adminUpdatePaymentStatus);
 
 module.exports = router;

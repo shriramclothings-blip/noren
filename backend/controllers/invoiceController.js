@@ -723,6 +723,155 @@ const adminGetCompanySettings = async (req, res) => {
   }
 };
 
+// ══════════════════════════════════════════════════════════════════════════════
+// 13. Generate and Save Invoice (Internal Helper)
+// Used by automatic delivery system to generate invoice PDF and save token
+// ══════════════════════════════════════════════════════════════════════════════
+const generateAndSaveInvoice = async (orderId) => {
+  try {
+    // Check if order exists and has invoice_number
+    const orderCheck = await pool.query(
+      'SELECT id, invoice_number, invoice_token FROM src_orders WHERE id = $1',
+      [orderId]
+    );
+
+    if (orderCheck.rows.length === 0) {
+      return { success: false, error: 'Order not found' };
+    }
+
+    const order = orderCheck.rows[0];
+
+    if (!order.invoice_number) {
+      return { success: false, error: 'Invoice number not generated yet' };
+    }
+
+    // Generate invoice token if not exists
+    let invoiceToken = order.invoice_token;
+    
+    if (!invoiceToken) {
+      const crypto = require('crypto');
+      invoiceToken = crypto.randomBytes(32).toString('hex');
+      
+      // Generate QR data URL
+      const baseUrl = process.env.SITE_URL || 'https://www.norenfastion.shop';
+      const invoiceUrl = `${baseUrl}/invoice/${invoiceToken}`;
+      
+      // Update order with token and QR data
+      await pool.query(
+        `UPDATE src_orders 
+         SET invoice_token = $1, invoice_qr_data = $2
+         WHERE id = $3`,
+        [invoiceToken, invoiceUrl, orderId]
+      );
+    }
+
+    // Generate PDF to validate everything works
+    const { doc, invoiceNumber } = await generateInvoicePDF(orderId);
+    
+    // End the PDF stream (we don't need to save it, just validate)
+    doc.end();
+
+    return { 
+      success: true, 
+      invoiceNumber,
+      invoiceToken,
+      orderId 
+    };
+
+  } catch (error) {
+    console.error('Generate and save invoice error:', error);
+    return { success: false, error: error.message };
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 14. Admin: Update Payment Status (Mark COD as Paid/Unpaid)
+// When COD payment status changes, invoice is regenerated and can be resent
+// ══════════════════════════════════════════════════════════════════════════════
+const adminUpdatePaymentStatus = async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    const { payment_status, send_invoice } = req.body;
+
+    // Validate payment_status
+    if (!['paid', 'unpaid', 'failed'].includes(payment_status)) {
+      return res.status(400).json({ message: 'Invalid payment status. Must be: paid, unpaid, or failed' });
+    }
+
+    // Get order details
+    const orderResult = await pool.query(
+      `SELECT o.*, u.email, u.name as user_name
+       FROM src_orders o
+       LEFT JOIN src_users u ON u.id = o.user_id
+       WHERE o.id = $1`,
+      [orderId]
+    );
+
+    if (orderResult.rows.length === 0) {
+      return res.status(404).json({ message: 'Order not found' });
+    }
+
+    const order = orderResult.rows[0];
+
+    // Update payment status
+    const updateResult = await pool.query(
+      `UPDATE src_orders 
+       SET payment_status = $1, 
+           invoice_generated_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $2
+       RETURNING *`,
+      [payment_status, orderId]
+    );
+
+    const updatedOrder = updateResult.rows[0];
+
+    // Log admin action
+    await logAdminAction(
+      req.user.id,
+      order.invoice_number,
+      orderId,
+      'update_payment_status',
+      { 
+        old_status: order.payment_status,
+        new_status: payment_status,
+        send_invoice: !!send_invoice
+      },
+      req
+    );
+
+    // If requested, send updated invoice via email and WhatsApp
+    if (send_invoice) {
+      const { sendInvoiceAutomatically } = require('../services/automaticInvoiceDelivery');
+      
+      setTimeout(async () => {
+        try {
+          // Regenerate invoice
+          const invoiceGenerated = await generateAndSaveInvoice(orderId);
+          
+          if (invoiceGenerated.success) {
+            // Send invoice
+            const deliveryResult = await sendInvoiceAutomatically(orderId, order.user_id);
+            console.log(`✅ Updated invoice sent for order ${order.order_id}:`, deliveryResult);
+          }
+        } catch (err) {
+          console.error(`❌ Failed to send updated invoice:`, err.message);
+        }
+      }, 2000);
+    }
+
+    res.json({
+      success: true,
+      message: `Payment status updated to ${payment_status}${send_invoice ? ' and invoice sent' : ''}`,
+      order: updatedOrder
+    });
+
+  } catch (error) {
+    console.error('Admin update payment status error:', error);
+    res.status(500).json({ message: 'Failed to update payment status', error: error.message });
+  }
+};
+
 module.exports = {
   // User endpoints
   downloadInvoice,
@@ -740,5 +889,9 @@ module.exports = {
   adminSendInvoice,
   adminGetInvoiceStats,
   adminUpdateCompanySettings,
-  adminGetCompanySettings
+  adminGetCompanySettings,
+  adminUpdatePaymentStatus,
+  
+  // Internal helpers
+  generateAndSaveInvoice
 };
