@@ -107,7 +107,7 @@ async function sendOrderConfirmation(orderId, userId) {
             {
                 customerName: order.customer_name || order.full_name || 'Customer',
                 orderNumber: order.order_id,
-                amount: order.total.toFixed(2),
+                amount: parseFloat(order.total || 0).toFixed(2),
                 itemCount: itemCount,
                 deliveryDate: formattedDate,
                 trackingUrl: `${process.env.SITE_URL}/orders/${order.order_id}`
@@ -246,7 +246,7 @@ async function sendOrderCancelled(orderId, reason = 'Requested by customer') {
             {
                 customerName: order.customer_name || order.full_name,
                 orderNumber: order.order_id,
-                amount: order.total.toFixed(2),
+                amount: parseFloat(order.total || 0).toFixed(2),
                 refundMethod: order.payment_method === 'cod' ? 'N/A (COD)' : 'Original payment method',
                 refundDays: order.payment_method === 'cod' ? '0' : '5-7',
                 cancellationReason: reason
