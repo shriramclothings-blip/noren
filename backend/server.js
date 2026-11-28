@@ -669,11 +669,6 @@ httpServer.listen(PORT, '0.0.0.0', () => {
       console.error('Invoice system setup error:', err.message);
     }
   }, 8000); // Run 8 seconds after server start
-      }
-    } catch (err) {
-      console.error('WhatsApp migration error:', err.message);
-    }
-  }, 5000); // Wait 5 seconds after server starts
 
   // Start database sync scheduler (automatic synchronization)
   setTimeout(() => {
