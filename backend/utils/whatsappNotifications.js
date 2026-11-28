@@ -62,7 +62,7 @@ async function sendOrderConfirmation(orderId, userId) {
         
         // Get order details
         const orderResult = await pool.query(`
-            SELECT o.*, u.name as customer_name, u.mobile, u.email
+            SELECT o.*, u.name as customer_name, u.phone AS user_phone, u.email
             FROM src_orders o
             JOIN src_users u ON o.user_id = u.id
             WHERE o.id = $1
@@ -92,8 +92,8 @@ async function sendOrderConfirmation(orderId, userId) {
             year: 'numeric'
         });
         
-        // Get phone number
-        const phone = order.mobile || await getUserPhone(userId);
+        // Get phone number (prefer checkout mobile, fallback to user's registered phone)
+        const phone = order.mobile || order.user_phone || await getUserPhone(userId);
         if (!phone) {
             console.error('No phone number found for user:', userId);
             return;
@@ -129,7 +129,7 @@ async function sendOrderShipped(orderId, trackingId, courierName) {
         if (!enabled) return;
         
         const orderResult = await pool.query(`
-            SELECT o.*, u.name as customer_name, u.mobile
+            SELECT o.*, u.name as customer_name, u.phone AS user_phone
             FROM src_orders o
             JOIN src_users u ON o.user_id = u.id
             WHERE o.id = $1
@@ -138,7 +138,7 @@ async function sendOrderShipped(orderId, trackingId, courierName) {
         if (orderResult.rows.length === 0) return;
         const order = orderResult.rows[0];
         
-        const phone = order.mobile;
+        const phone = order.mobile || order.user_phone;
         if (!phone) return;
         
         // Calculate expected delivery
@@ -182,7 +182,7 @@ async function sendOrderDelivered(orderId) {
         if (!enabled) return;
         
         const orderResult = await pool.query(`
-            SELECT o.*, u.name as customer_name, u.mobile
+            SELECT o.*, u.name as customer_name, u.phone AS user_phone
             FROM src_orders o
             JOIN src_users u ON o.user_id = u.id
             WHERE o.id = $1
@@ -191,7 +191,7 @@ async function sendOrderDelivered(orderId) {
         if (orderResult.rows.length === 0) return;
         const order = orderResult.rows[0];
         
-        const phone = order.mobile;
+        const phone = order.mobile || order.user_phone;
         if (!phone) return;
         
         const deliveredDate = new Date().toLocaleDateString('en-IN', {
@@ -227,7 +227,7 @@ async function sendOrderCancelled(orderId, reason = 'Requested by customer') {
         if (!enabled) return;
         
         const orderResult = await pool.query(`
-            SELECT o.*, u.name as customer_name, u.mobile
+            SELECT o.*, u.name as customer_name, u.phone AS user_phone
             FROM src_orders o
             JOIN src_users u ON o.user_id = u.id
             WHERE o.id = $1
@@ -236,7 +236,7 @@ async function sendOrderCancelled(orderId, reason = 'Requested by customer') {
         if (orderResult.rows.length === 0) return;
         const order = orderResult.rows[0];
         
-        const phone = order.mobile;
+        const phone = order.mobile || order.user_phone;
         if (!phone) return;
         
         const whatsappService = getWhatsAppService();
@@ -356,7 +356,7 @@ async function sendBulkPromotional(templateName, targetAudience = {}, variables 
         }
         
         // Build query based on target audience
-        let query = 'SELECT id, name, mobile FROM src_users WHERE mobile IS NOT NULL';
+        let query = 'SELECT id, name, phone FROM src_users WHERE phone IS NOT NULL';
         const params = [];
         
         if (targetAudience.minOrders) {
@@ -385,13 +385,13 @@ async function sendBulkPromotional(templateName, targetAudience = {}, variables 
                 
                 await whatsappService.sendTemplateMessage(
                     templateName,
-                    user.mobile,
+                    user.phone,
                     userVariables
                 );
                 
                 successCount++;
             } catch (error) {
-                console.error(`Failed to send to ${user.mobile}:`, error);
+                console.error(`Failed to send to ${user.phone}:`, error);
                 failedCount++;
             }
         }
