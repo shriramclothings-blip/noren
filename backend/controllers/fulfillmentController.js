@@ -1257,14 +1257,14 @@ const getDashboard = async (req, res) => {
 
       // Top products by order count
       pool.query(`
-        SELECT p.title, p.sku, COUNT(oi.id) AS order_count,
+        SELECT p.title, COUNT(oi.id) AS order_count,
                COALESCE(SUM(oi.quantity),0) AS qty_sold,
                COALESCE(SUM(oi.line_total),0) AS revenue
           FROM src_order_items oi
           JOIN src_products p ON p.id = oi.product_id
           JOIN src_orders o ON o.id = oi.order_id
          WHERE o.created_at >= NOW() - ($1 || ' days')::INTERVAL
-         GROUP BY p.id, p.title, p.sku
+         GROUP BY p.id, p.title
          ORDER BY revenue DESC
          LIMIT 10
       `, [days]),
