@@ -184,8 +184,6 @@ const generateInvoicePDF = async (orderId) => {
   const discount = Number(order.discount_amount  || 0);
   const shipping = Number(order.delivery_charge  || 0);
   const total    = Number(order.total            || 0);
-  const taxable  = total - shipping;
-  const gst      = +(taxable * 0.18 / 1.18).toFixed(2);
 
   const customerName  = order.full_name   || order.user_name  || 'Customer';
   const customerPhone = order.mobile      || order.user_phone  || '';
@@ -482,7 +480,6 @@ const generateInvoicePDF = async (orderId) => {
   if (discount > 0)
     totRow('Discount',       '- ' + Rs(discount));
   totRow('Shipping Charges', shipping === 0 ? 'FREE' : Rs(shipping));
-  totRow('GST (18%)',        Rs(gst));
   totRow('Grand Total',      Rs(total), true);
 
   // advance y past both columns
