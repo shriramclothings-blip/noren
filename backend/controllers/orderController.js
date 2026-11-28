@@ -275,9 +275,6 @@ const placeOrder = async (req, res) => {
         console.error(`❌ Invoice auto-send failed for order ${orderId}:`, err.message);
       });
     }, 3000); // 3 second delay to ensure invoice generation completes
-    }).catch(() => {
-      sendOrderConfirmation(order.id, req.user.id).catch(() => {});
-    });
 
     res.status(201).json({ order, message: 'Order placed successfully' });
   } catch (err) {
