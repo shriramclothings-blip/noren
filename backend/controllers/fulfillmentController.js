@@ -1259,7 +1259,7 @@ const getDashboard = async (req, res) => {
       pool.query(`
         SELECT p.title, COUNT(oi.id) AS order_count,
                COALESCE(SUM(oi.quantity),0) AS qty_sold,
-               COALESCE(SUM(oi.line_total),0) AS revenue
+               COALESCE(SUM(oi.price * oi.quantity),0) AS revenue
           FROM src_order_items oi
           JOIN src_products p ON p.id = oi.product_id
           JOIN src_orders o ON o.id = oi.order_id
