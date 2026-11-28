@@ -6,7 +6,7 @@
 const { pool } = require('../config/db');
 const { generateInvoicePDF, getCompanySettings } = require('./invoiceGenerator');
 const { sendMail } = require('./mailService');
-const { sendWhatsAppMessage } = require('../utils/whatsappNotifications');
+const whatsappService = require('../services/whatsappService');
 
 /**
  * Send invoice automatically to customer via email and WhatsApp
@@ -297,8 +297,9 @@ Thank you for shopping with us! 🛍️
 _${company.company_name}_
 ${company.website}`;
 
-        // Send WhatsApp message
-        await sendWhatsAppMessage(order.mobile, whatsappMessage);
+        // Send WhatsApp message via whatsappService
+        const instanceName = process.env.WA_DEFAULT_INSTANCE || 'default';
+        await whatsappService.sendMessage(instanceName, order.mobile, whatsappMessage);
 
         results.whatsapp.sent = true;
         console.log(`✅ Invoice WhatsApp sent successfully to ${order.mobile}`);
