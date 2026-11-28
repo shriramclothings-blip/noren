@@ -48,6 +48,7 @@ async function sendInvoiceAutomatically(orderId, userId) {
 
     // Get company settings
     const company = await getCompanySettings();
+    const baseUrl = process.env.SITE_URL || 'https://www.norenfastion.shop';
 
     // Prepare results
     const results = {
@@ -314,7 +315,6 @@ async function sendInvoiceAutomatically(orderId, userId) {
       if (order.mobile) {
         console.log(`📱 Sending invoice via WhatsApp to: ${order.mobile}`);
 
-        const baseUrl = process.env.SITE_URL || 'https://www.norenfastion.shop';
         const invoiceUrl = `${baseUrl}/invoice/${order.invoice_token}`;
 
         // Professional WhatsApp message
