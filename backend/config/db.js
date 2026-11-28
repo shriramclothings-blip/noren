@@ -2444,6 +2444,19 @@ const initDB = async () => {
   } finally {
     client.release();
   }
+
+  // ── Auto-create super admin after all tables exist ────────────────────────
+  // Runs in background — doesn't block initDB from returning
+  setImmediate(() => {
+    try {
+      const { ensureSuperAdmin } = require('../utils/ensureSuperAdmin');
+      ensureSuperAdmin().catch(err => {
+        console.warn('⚠️ Super admin setup skipped:', err.message);
+      });
+    } catch (e) {
+      console.warn('⚠️ Super admin module error:', e.message);
+    }
+  });
 };
 
 /**

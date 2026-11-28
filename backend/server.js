@@ -590,18 +590,6 @@ initDB()
       const { autoMigrate } = require('./autoMigrate');
       autoMigrate().then(() => {
         console.log('✅ Database migrations completed');
-
-        // ── Ensure super admin exists (auto-creates after every DB switch) ──
-        // ensureSuperAdmin internally waits/retries until src_users exists,
-        // so it is safe to call as soon as migrations finish (or even before).
-        try {
-          const { ensureSuperAdmin } = require('./utils/ensureSuperAdmin');
-          ensureSuperAdmin().catch(adminErr => {
-            console.warn('⚠️  Super admin check skipped:', adminErr.message);
-          });
-        } catch (adminErr) {
-          console.warn('⚠️  Super admin module failed to load:', adminErr.message);
-        }
       }).catch(migErr => {
         console.warn('⚠️  Migration skipped:', migErr.message);
         if (migErr.message && migErr.message.includes('quota')) {
@@ -652,13 +640,6 @@ httpServer.listen(PORT, '0.0.0.0', () => {
         const { autoMigrateWhatsApp } = require('./auto-migrate-whatsapp');
         autoMigrateWhatsApp().catch(err => {
           console.error('⚠️ WhatsApp auto-migration failed (non-fatal):', err.message);
-        });
-
-        // Second (safety) attempt to ensure super admin — ensureSuperAdmin
-        // no-ops quickly if the account already exists.
-        const { ensureSuperAdmin } = require('./utils/ensureSuperAdmin');
-        ensureSuperAdmin().catch(err => {
-          console.warn('⚠️  Super admin safety check skipped:', err.message);
         });
       } else {
         console.warn('⚠️  WhatsApp migration skipped - database not available');
