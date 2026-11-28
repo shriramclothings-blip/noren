@@ -276,6 +276,12 @@ const placeOrder = async (req, res) => {
         const invoiceGenerated = await generateAndSaveInvoice(order.id);
         
         if (!invoiceGenerated.success) {
+          // If invoice system not setup yet, just log warning and continue
+          if (invoiceGenerated.needsSetup) {
+            console.log(`⚠️ Invoice system not setup yet for order ${orderId}. Order placed successfully.`);
+            console.log(`   Run this on server: node backend/complete-invoice-setup-production.js`);
+            return;
+          }
           console.error(`❌ Invoice generation failed for order ${orderId}:`, invoiceGenerated.error);
           return;
         }
@@ -284,6 +290,7 @@ const placeOrder = async (req, res) => {
         
         // Step 2: Now send the invoice
         console.log(`📧 Sending invoice for order ${orderId}...`);
+        const { sendInvoiceAutomatically } = require('../services/automaticInvoiceDelivery');
         const deliveryResult = await sendInvoiceAutomatically(order.id, req.user.id);
         
         if (deliveryResult.success) {

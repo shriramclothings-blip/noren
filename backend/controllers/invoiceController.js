@@ -729,6 +729,24 @@ const adminGetCompanySettings = async (req, res) => {
 // ══════════════════════════════════════════════════════════════════════════════
 const generateAndSaveInvoice = async (orderId) => {
   try {
+    // Check if invoice columns exist in database
+    const columnCheck = await pool.query(`
+      SELECT column_name 
+      FROM information_schema.columns 
+      WHERE table_name = 'src_orders' 
+      AND column_name IN ('invoice_number', 'invoice_token')
+    `);
+
+    // If invoice columns don't exist yet, skip gracefully
+    if (columnCheck.rows.length < 2) {
+      console.log(`⚠️ Invoice columns not yet created in database. Run: node backend/complete-invoice-setup-production.js`);
+      return { 
+        success: false, 
+        error: 'Invoice system not setup yet. Please run setup script.',
+        needsSetup: true
+      };
+    }
+
     // Check if order exists and has invoice_number
     const orderCheck = await pool.query(
       'SELECT id, invoice_number, invoice_token FROM src_orders WHERE id = $1',
