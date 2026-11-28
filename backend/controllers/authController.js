@@ -519,7 +519,13 @@ const verifyOTP = async (req, res) => {
   }
 };
 
-module.exports = { register, login, getMe, updateProfile, changePassword, forgotPassword, resetPassword, verifyOTP, sendOrderEmail, googleLogin, logout };
+module.exports = { 
+    register, login, getMe, updateProfile, changePassword, 
+    forgotPassword, resetPassword, verifyOTP, sendOrderEmail, 
+    googleLogin, logout,
+    sendWhatsAppResetOTP, verifyWhatsAppOTPAndReset,
+    phoneSendOTP, phoneVerifyOTP
+};
 
 
 // WhatsApp OTP endpoints
@@ -529,7 +535,8 @@ const { sendWhatsAppOTP, verifyWhatsAppOTP } = require('../utils/whatsappOTP');
  * Send OTP via WhatsApp for password reset
  * POST /api/auth/send-whatsapp-otp
  */
-exports.sendWhatsAppResetOTP = async (req, res) => {
+function sendWhatsAppResetOTP(req, res) {
+    return (async () => {
     try {
         let { phone } = req.body;
 
@@ -572,13 +579,15 @@ exports.sendWhatsAppResetOTP = async (req, res) => {
         console.error('Error sending WhatsApp OTP:', error);
         res.status(500).json({ message: 'Failed to send OTP', error: error.message });
     }
-};
+    })();
+}
 
 /**
  * Verify WhatsApp OTP and reset password
  * POST /api/auth/verify-whatsapp-otp-reset
  */
-exports.verifyWhatsAppOTPAndReset = async (req, res) => {
+function verifyWhatsAppOTPAndReset(req, res) {
+    return (async () => {
     try {
         let { phone, otp, newPassword } = req.body;
 
@@ -617,7 +626,8 @@ exports.verifyWhatsAppOTPAndReset = async (req, res) => {
         console.error('Error verifying WhatsApp OTP:', error);
         res.status(500).json({ message: 'Failed to verify OTP', error: error.message });
     }
-};
+    })();
+}
 
 
 /**
@@ -630,7 +640,8 @@ exports.verifyWhatsAppOTPAndReset = async (req, res) => {
  * Step 1: Send OTP to phone number for login/signup
  * POST /api/auth/phone-send-otp
  */
-exports.phoneSendOTP = async (req, res) => {
+function phoneSendOTP(req, res) {
+    return (async () => {
     try {
         let { phone } = req.body;
 
@@ -681,13 +692,15 @@ exports.phoneSendOTP = async (req, res) => {
             error: error.message 
         });
     }
-};
+    })();
+}
 
 /**
  * Step 2: Verify OTP and Login/Register
  * POST /api/auth/phone-verify-otp
  */
-exports.phoneVerifyOTP = async (req, res) => {
+function phoneVerifyOTP(req, res) {
+    return (async () => {
     try {
         let { phone, otp, name } = req.body;
 
@@ -806,4 +819,5 @@ Need help? We're here for you!
             error: error.message 
         });
     }
-};
+    })();
+}
