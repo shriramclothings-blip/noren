@@ -162,12 +162,13 @@ const generateInvoicePDF = async (orderId) => {
   }
 
   // ── 3. company + assets ──────────────────────────────────────────────────
-  const co      = await getCompanySettings();
+  const co       = await getCompanySettings();
   const baseUrl  = process.env.SITE_URL || 'https://www.norenfastion.shop';
-  const trackUrl = `${baseUrl}/order-track/${token}`;
+  // QR points to the public invoice viewer — anyone scanning can view the invoice
+  const invoiceUrl = `${baseUrl}/invoice/${token}`;
 
   const [qrBuf, barBuf] = await Promise.all([
-    makeQR(trackUrl).catch(() => null),
+    makeQR(invoiceUrl).catch(() => null),
     makeBarcode(order.invoice_number).catch(() => null),
   ]);
 
@@ -518,10 +519,10 @@ const generateInvoicePDF = async (orderId) => {
   }
   const qrTxtX = zone2X + qrSz + 8;
   doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#000000');
-  put(doc, 'Scan QR Code to',   qrTxtX, y + 8);
-  put(doc, 'Track Your Order',  qrTxtX, y + 19);
+  put(doc, 'Scan QR Code to',  qrTxtX, y + 8);
+  put(doc, 'View Invoice',     qrTxtX, y + 19);
   doc.font('Helvetica').fontSize(7).fillColor('#555555');
-  put(doc, (co.website || 'www.norenfastion.shop') + '/track', qrTxtX, y + 32, { width: 80 });
+  put(doc, (co.website || 'www.norenfastion.shop') + '/invoice', qrTxtX, y + 32, { width: 80 });
 
   // --- Zone 3: Assistance ---
   doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#000000');
