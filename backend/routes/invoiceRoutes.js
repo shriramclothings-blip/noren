@@ -21,6 +21,7 @@ const {
   adminUpdatePaymentStatus
 } = require('../controllers/invoiceController');
 const { auth, requireRole } = require('../middleware/auth');
+const { getOrderBarcode } = require('../controllers/fulfillmentController');
 
 // Admin-only middleware
 const adminOnly = requireRole('admin', 'super_admin', 'business_owner');
@@ -73,5 +74,8 @@ router.put('/admin/settings', auth, adminOnly, adminUpdateCompanySettings);
 
 // Update payment status (mark COD as paid/unpaid)
 router.put('/admin/payment-status/:orderId', auth, adminOnly, adminUpdatePaymentStatus);
+
+// Invoice barcode / QR code (?type=code128|qr|ean13) — admin/staff
+router.get('/admin/barcode/:orderId', auth, requireRole('admin', 'super_admin', 'business_owner', 'staff', 'manager'), getOrderBarcode);
 
 module.exports = router;

@@ -79,6 +79,7 @@ const AdminSocialWorkspace     = lazy(() => import('./social/AdminSocialWorkspac
 const AdminPOSDevices          = lazy(() => import('./erp/AdminPOSDevices'));
 const AdminPOSComplete         = lazy(() => import('./erp/AdminPOSComplete'));
 const AdminInvoiceManagement   = lazy(() => import('./InvoiceManagement'));
+const FulfillmentCenter        = lazy(() => import('./erp/FulfillmentCenter'));
 import { ADMIN_ROUTE_ALIASES, ERP_MODULE_MAP, getVisibleNavGroups, canAccessModule } from './erpConfig';
 
 const iconMap = {
@@ -181,6 +182,7 @@ function renderSection(section, user, navigate) {
     case 'coupons':           return <AdminCoupons />;
     case 'payment-settings':  return <AdminPaymentSettings />;
     case 'orders':            return <AdminOrders />;
+    case 'fulfillment':       return <FulfillmentCenter />;
     case 'invoices':          return <AdminInvoiceManagement />;
     case 'login-sessions':    return <AdminLoginSessions />;
     case 'utm-tracker':       return <AdminUTMTracker />;

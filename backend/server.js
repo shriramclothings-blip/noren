@@ -238,6 +238,9 @@ app.use('/api/database', require('./routes/databaseStatus'));
 // ── AI Chatbot Monitor API ───────────────────────────────────────────────────
 app.use('/api/chatbot-monitor', require('./routes/chatbotMonitor'));
 
+// ── Fulfillment, COD, Payment-Plan & Order Management ────────────────────────
+app.use('/api/fulfillment', require('./routes/fulfillment'));
+
 // ════════════════════════════════════════════════════════════════════════════
 //  SEO: SITEMAP INDEX + PRODUCT / STATIC SITEMAPS  (v3 — with image tags)
 // ════════════════════════════════════════════════════════════════════════════

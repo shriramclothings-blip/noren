@@ -53,6 +53,7 @@ export const ERP_NAV_GROUPS = [
     items: [
       { key: 'homepage', label: 'Homepage', icon: 'Layout', componentKey: 'homepage', roles: ['admin', 'super_admin'], description: 'Current storefront layout, banners, and content controls.' },
       { key: 'orders', label: 'Orders', icon: 'ShoppingCart', componentKey: 'orders', roles: ['admin', 'super_admin', 'store_admin', 'store_manager'], description: 'All customer orders with full address, payment and item details.' },
+      { key: 'fulfillment', label: 'Fulfillment Center', icon: 'Truck', componentKey: 'fulfillment', roles: ['admin', 'super_admin'], description: 'Order fulfillment pipeline, COD collection, payment plans, invoices with barcode & QR, and payment confirmation workflows.' },
       { key: 'invoices', label: 'Invoices', icon: 'ReceiptText', componentKey: 'invoices', roles: ['admin', 'super_admin', 'store_admin', 'store_manager'], description: 'Invoice management with download, search, email and WhatsApp delivery.' },
       { key: 'delivery', label: 'Delivery', icon: 'MapPinned', componentKey: 'delivery', roles: ['admin', 'super_admin'], description: 'Shipment flow, delivery status, and logistics coordination.' },
       { key: 'queries', label: 'Queries', icon: 'MessageSquare', componentKey: 'queries', roles: ['admin', 'super_admin'], description: 'Customer support queue and issue tracking.' },
