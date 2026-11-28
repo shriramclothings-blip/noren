@@ -1,35 +1,84 @@
 /**
- * Public Invoice Viewer Page
- * Accessible via QR code or direct link
+ * NOREN Invoice Viewer — Premium Public Page
+ * Clean black & white brand, premium layout, full details
  */
 
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { FileText, Download, Mail, Share2, CheckCircle, Clock, AlertCircle } from 'lucide-react';
 import api from '../utils/api';
 
-export default function InvoiceViewer() {
-  const { token } = useParams();
-  const navigate = useNavigate();
-  const [invoice, setInvoice] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [downloading, setDownloading] = useState(false);
+// ── SVG Icons (inline, no extra deps) ──────────────────────────────────────
+const IconDownload = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+    <polyline points="7 10 12 15 17 10"/>
+    <line x1="12" y1="15" x2="12" y2="3"/>
+  </svg>
+);
 
-  useEffect(() => {
-    if (token) {
-      fetchInvoice();
-    }
-  }, [token]);
+const IconShare = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+    <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+    <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+  </svg>
+);
+
+const IconCheck = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="20 6 9 17 4 12"/>
+  </svg>
+);
+
+const IconClock = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+  </svg>
+);
+
+const IconCopy = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+  </svg>
+);
+
+const IconWarning = () => (
+  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+  </svg>
+);
+
+const IconPin = () => (
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+    <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/>
+  </svg>
+);
+
+const Rs = (n) => 'Rs. ' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtDate = (d) => new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+
+// ── Spinner ──────────────────────────────────────────────────────────────────
+const Spinner = () => (
+  <div style={{ width: 36, height: 36, border: '3px solid #e5e7eb', borderTopColor: '#111827', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+);
+
+export default function InvoiceViewer() {
+  const { token }    = useParams();
+  const navigate     = useNavigate();
+  const [invoice, setInvoice]       = useState(null);
+  const [loading, setLoading]       = useState(true);
+  const [error, setError]           = useState(null);
+  const [downloading, setDownloading] = useState(false);
+  const [copied, setCopied]         = useState(false);
+
+  useEffect(() => { if (token) fetchInvoice(); }, [token]);
 
   const fetchInvoice = async () => {
     try {
       setLoading(true);
-      setError(null);
-      const response = await api.get(`/invoices/public/${token}`);
-      setInvoice(response.data.invoice);
+      const r = await api.get(`/invoices/public/${token}`);
+      setInvoice(r.data.invoice);
     } catch (err) {
-      console.error('Failed to fetch invoice:', err);
       setError(err.response?.data?.message || 'Invoice not found');
     } finally {
       setLoading(false);
@@ -39,239 +88,290 @@ export default function InvoiceViewer() {
   const handleDownload = async () => {
     try {
       setDownloading(true);
-      const response = await api.get(`/invoices/public/${token}/download`, {
-        responseType: 'blob',
-      });
-      
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Invoice_${invoice.invoice_number}.pdf`);
-      document.body.appendChild(link);
-      link.click();
-      link.parentNode.removeChild(link);
+      const r = await api.get(`/invoices/public/${token}/download`, { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([r.data]));
+      const a = document.createElement('a');
+      a.href = url; a.download = `Invoice_${invoice.invoice_number}.pdf`;
+      document.body.appendChild(a); a.click(); a.remove();
       window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error('Download failed:', error);
-      alert('Failed to download invoice');
-    } finally {
-      setDownloading(false);
-    }
+    } catch { alert('Download failed. Please try again.'); }
+    finally { setDownloading(false); }
   };
 
-  const handleShare = () => {
+  const handleShare = async () => {
     if (navigator.share) {
-      navigator.share({
-        title: `Invoice ${invoice.invoice_number}`,
-        text: `View invoice for order ${invoice.order_id}`,
-        url: window.location.href,
-      }).catch(() => {});
+      navigator.share({ title: `Invoice ${invoice.invoice_number}`, url: window.location.href }).catch(() => {});
     } else {
-      navigator.clipboard.writeText(window.location.href);
-      alert('Link copied to clipboard!');
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
     }
   };
 
-  if (loading) {
-    return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f9fafb' }}>
-        <div className="spinner" />
+  // ── Loading ──────────────────────────────────────────────────────────────
+  if (loading) return (
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+        <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
+        <Spinner />
+        <p style={{ fontSize: 13, color: '#9ca3af', letterSpacing: '0.05em' }}>LOADING INVOICE</p>
       </div>
-    );
-  }
+    </div>
+  );
 
-  if (error) {
-    return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f9fafb', padding: 20 }}>
-        <div style={{ background: '#fff', borderRadius: 16, padding: 40, maxWidth: 400, textAlign: 'center', border: '1px solid #f3f4f6' }}>
-          <div style={{ width: 60, height: 60, background: '#fee2e2', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px' }}>
-            <AlertCircle size={28} color="#ef4444" />
-          </div>
-          <h2 style={{ fontSize: 20, fontWeight: 700, color: '#111827', marginBottom: 8 }}>Invoice Not Found</h2>
-          <p style={{ fontSize: 14, color: '#6b7280', marginBottom: 24 }}>{error}</p>
-          <button onClick={() => navigate('/')} className="btn-orange" style={{ padding: '11px 24px', borderRadius: 10 }}>
-            Go to Home
-          </button>
+  // ── Error ────────────────────────────────────────────────────────────────
+  if (error) return (
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff', padding: 24 }}>
+      <div style={{ maxWidth: 380, textAlign: 'center' }}>
+        <div style={{ width: 72, height: 72, border: '1.5px solid #e5e7eb', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px', color: '#9ca3af' }}>
+          <IconWarning />
         </div>
+        <h2 style={{ fontSize: 20, fontWeight: 800, color: '#111827', marginBottom: 8, letterSpacing: '-0.02em' }}>Invoice Not Found</h2>
+        <p style={{ fontSize: 14, color: '#6b7280', marginBottom: 28, lineHeight: 1.6 }}>{error}</p>
+        <button onClick={() => navigate('/')}
+          style={{ padding: '12px 28px', background: '#111827', color: '#fff', border: 'none', borderRadius: 8, fontSize: 14, fontWeight: 700, cursor: 'pointer', letterSpacing: '0.02em' }}>
+          Go to Home
+        </button>
       </div>
-    );
-  }
+    </div>
+  );
 
   if (!invoice) return null;
 
-  const paymentStatusStyle = invoice.payment_status === 'paid' 
-    ? { bg: '#dcfce7', color: '#166534', icon: CheckCircle }
-    : { bg: '#fef3c7', color: '#92400e', icon: Clock };
+  const isPaid  = invoice.payment_status === 'paid';
+  const isCOD   = (invoice.payment_method || '').toLowerCase() === 'cod';
+  const payMethod = isCOD ? 'Cash On Delivery' : (invoice.payment_method || 'Online').toUpperCase();
+  const subtotal = Number(invoice.subtotal || 0);
+  const discount = Number(invoice.discount || invoice.discount_amount || 0);
+  const shipping = Number(invoice.delivery_charge || 0);
+  const total    = Number(invoice.total || 0);
 
-  const StatusIcon = paymentStatusStyle.icon;
+  const addr = [
+    invoice.address?.line1 || invoice.address,
+    invoice.address?.landmark,
+    invoice.address?.city || invoice.city,
+    invoice.address?.state
+      ? `${invoice.address.state} - ${invoice.address.pincode}`
+      : invoice.state ? `${invoice.state} - ${invoice.pincode}` : invoice.pincode,
+  ].filter(Boolean).join(', ');
 
   return (
-    <div style={{ minHeight: '100vh', background: '#f9fafb', padding: 'clamp(20px, 4vw, 40px) 0 60px' }}>
-      <div className="wrap" style={{ maxWidth: 800 }}>
-        {/* Header Actions */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, gap: 12, flexWrap: 'wrap' }}>
+    <div style={{ minHeight: '100vh', background: '#F7F7F7', fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
+      <style>{`
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @keyframes fadeUp { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:translateY(0); } }
+        .inv-btn-primary { transition: background 0.15s, transform 0.1s; }
+        .inv-btn-primary:hover:not(:disabled) { background: #333 !important; transform: translateY(-1px); }
+        .inv-btn-secondary:hover { background: #f3f4f6 !important; }
+        .inv-row:hover { background: #FAFAFA !important; }
+      `}</style>
+
+      {/* ── Top Nav Bar ───────────────────────────────────────────────────── */}
+      <div style={{ background: '#111827', borderBottom: '1px solid #1f2937' }}>
+        <div style={{ maxWidth: 820, margin: '0 auto', padding: '0 20px', height: 56, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          {/* Brand */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <FileText size={24} color="#4A90E2" />
-            <h1 className="font-display" style={{ fontSize: 'clamp(20px, 4vw, 26px)', fontWeight: 900, color: '#111827', margin: 0 }}>
-              Invoice
-            </h1>
+            <span style={{ fontSize: 20, fontWeight: 900, color: '#fff', letterSpacing: '0.08em' }}>NOREN</span>
+            <span style={{ width: 1, height: 18, background: '#374151' }} />
+            <span style={{ fontSize: 11, color: '#9ca3af', letterSpacing: '0.12em', fontWeight: 500 }}>INVOICE</span>
           </div>
+
+          {/* Action Buttons */}
           <div style={{ display: 'flex', gap: 8 }}>
             <button onClick={handleDownload} disabled={downloading}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '10px 18px', borderRadius: 10, background: '#4A90E2', color: '#fff', fontSize: 14, fontWeight: 600, border: 'none', cursor: downloading ? 'not-allowed' : 'pointer', opacity: downloading ? 0.6 : 1 }}>
-              <Download size={16} />
-              {downloading ? 'Downloading...' : 'Download PDF'}
+              className="inv-btn-primary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '8px 16px', background: '#fff', color: '#111827', border: 'none', borderRadius: 7, fontSize: 13, fontWeight: 700, cursor: downloading ? 'not-allowed' : 'pointer', opacity: downloading ? 0.6 : 1, letterSpacing: '0.01em' }}>
+              <IconDownload />
+              {downloading ? 'Saving…' : 'Download PDF'}
             </button>
             <button onClick={handleShare}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '10px 18px', borderRadius: 10, border: '1.5px solid #d1d5db', background: '#fff', color: '#374151', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
-              <Share2 size={16} />
-              Share
+              className="inv-btn-secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '8px 14px', background: 'transparent', color: '#fff', border: '1px solid #374151', borderRadius: 7, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+              {copied ? <><IconCheck /> Copied!</> : <><IconShare /> Share</>}
             </button>
           </div>
         </div>
+      </div>
 
-        {/* Invoice Card */}
-        <div style={{ background: '#fff', borderRadius: 16, border: '1px solid #e5e7eb', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-          {/* Invoice Header */}
-          <div style={{ background: 'linear-gradient(135deg, #4A90E2 0%, #357ABD 100%)', padding: '32px 24px', color: '#fff' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
+      {/* ── Page Body ─────────────────────────────────────────────────────── */}
+      <div style={{ maxWidth: 820, margin: '0 auto', padding: 'clamp(20px,4vw,40px) 20px 60px', animation: 'fadeUp 0.35s ease' }}>
+
+        {/* ── Invoice Card ──────────────────────────────────────────────── */}
+        <div style={{ background: '#fff', borderRadius: 16, border: '1px solid #E5E7EB', overflow: 'hidden', boxShadow: '0 2px 20px rgba(0,0,0,0.06)' }}>
+
+          {/* ── Card Header ─────────────────────────────────────────────── */}
+          <div style={{ background: '#111827', padding: '32px 32px 28px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 20 }}>
               <div>
-                <h2 style={{ fontSize: 32, fontWeight: 900, marginBottom: 4 }}>NOREN Fashion</h2>
-                <p style={{ fontSize: 14, opacity: 0.9 }}>Premium Fashion & Lifestyle</p>
+                <div style={{ fontSize: 28, fontWeight: 900, color: '#fff', letterSpacing: '0.06em', marginBottom: 4 }}>NOREN</div>
+                <div style={{ fontSize: 10, color: '#9ca3af', letterSpacing: '0.18em', fontWeight: 500 }}>FASHION BEYOND TRENDS</div>
+                <div style={{ marginTop: 14, fontSize: 12, color: '#6b7280', lineHeight: 1.7 }}>
+                  Dinesh Global Enterprises Pvt Ltd<br />
+                  Bharuch, Gujarat – 392001<br />
+                  support@norenfastion.shop
+                </div>
               </div>
               <div style={{ textAlign: 'right' }}>
-                <p style={{ fontSize: 12, opacity: 0.8, marginBottom: 4 }}>INVOICE</p>
-                <p style={{ fontSize: 20, fontWeight: 700 }}>{invoice.invoice_number}</p>
+                <div style={{ fontSize: 10, color: '#6b7280', letterSpacing: '0.14em', marginBottom: 6 }}>INVOICE NO.</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#fff', fontFamily: 'monospace', letterSpacing: '0.04em' }}>{invoice.invoice_number}</div>
+                <div style={{ marginTop: 10, fontSize: 10, color: '#6b7280', letterSpacing: '0.14em', marginBottom: 4 }}>ORDER ID</div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: '#d1d5db', fontFamily: 'monospace' }}>#{invoice.order_id}</div>
               </div>
             </div>
           </div>
 
-          {/* Invoice Body */}
-          <div style={{ padding: '32px 24px' }}>
-            {/* Status Badge */}
-            <div style={{ marginBottom: 24 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 100, background: paymentStatusStyle.bg, color: paymentStatusStyle.color, fontSize: 13, fontWeight: 600 }}>
-                <StatusIcon size={16} />
-                Payment {invoice.payment_status === 'paid' ? 'Completed' : 'Pending'}
-              </span>
+          {/* ── Status Bar ──────────────────────────────────────────────── */}
+          <div style={{ padding: '16px 32px', borderBottom: '1px solid #F3F4F6', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6,
+              padding: '6px 14px', borderRadius: 100,
+              background: isPaid ? '#ECFDF5' : '#FFFBEB',
+              color:      isPaid ? '#065F46' : '#92400E',
+              border:     `1px solid ${isPaid ? '#A7F3D0' : '#FDE68A'}`,
+              fontSize: 12, fontWeight: 700, letterSpacing: '0.02em',
+            }}>
+              {isPaid ? <IconCheck /> : <IconClock />}
+              {isPaid ? 'PAYMENT CONFIRMED' : 'PAYMENT PENDING'}
+            </span>
+            <div style={{ fontSize: 12, color: '#9ca3af' }}>
+              {fmtDate(invoice.date || invoice.created_at)}
             </div>
+          </div>
 
-            {/* Bill To & Invoice Details */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 24, marginBottom: 32 }}>
-              {/* Bill To */}
-              <div>
-                <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 10 }}>Bill To</p>
-                <p style={{ fontSize: 15, fontWeight: 700, color: '#111827', marginBottom: 6 }}>{invoice.customer_name}</p>
-                <p style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.6 }}>
-                  {invoice.address.line1}
-                  {invoice.address.landmark && <>, {invoice.address.landmark}</>}
-                  <br />
-                  {invoice.address.city}, {invoice.address.state} - {invoice.address.pincode}
-                </p>
-                {invoice.customer_phone && (
-                  <p style={{ fontSize: 13, color: '#6b7280', marginTop: 8 }}>Phone: {invoice.customer_phone}</p>
-                )}
-                {invoice.customer_email && (
-                  <p style={{ fontSize: 13, color: '#6b7280', marginTop: 4 }}>Email: {invoice.customer_email}</p>
-                )}
+          {/* ── Bill To + Invoice Details ────────────────────────────────── */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 0 }}>
+            {/* Bill To */}
+            <div style={{ padding: '24px 32px', borderRight: '1px solid #F3F4F6', borderBottom: '1px solid #F3F4F6' }}>
+              <div style={{ fontSize: 10, fontWeight: 700, color: '#9CA3AF', letterSpacing: '0.14em', marginBottom: 12 }}>BILL TO</div>
+              <div style={{ fontSize: 15, fontWeight: 800, color: '#111827', marginBottom: 8 }}>{invoice.customer_name}</div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', marginBottom: 6 }}>
+                <span style={{ color: '#9ca3af', marginTop: 2, flexShrink: 0 }}><IconPin /></span>
+                <span style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.6 }}>{addr}</span>
               </div>
-
-              {/* Invoice Details */}
-              <div>
-                <p style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 10 }}>Invoice Details</p>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ fontSize: 13, color: '#6b7280' }}>Invoice Date:</span>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#111827' }}>
-                      {new Date(invoice.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ fontSize: 13, color: '#6b7280' }}>Order ID:</span>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#111827', fontFamily: 'monospace' }}>{invoice.order_id}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ fontSize: 13, color: '#6b7280' }}>Payment Method:</span>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#111827', textTransform: 'uppercase' }}>{invoice.payment_method}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Items Table */}
-            <div style={{ marginBottom: 24 }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                <thead>
-                  <tr style={{ background: '#f9fafb', borderBottom: '2px solid #e5e7eb' }}>
-                    <th style={{ padding: '12px 8px', textAlign: 'left', fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.08em' }}>#</th>
-                    <th style={{ padding: '12px 8px', textAlign: 'left', fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Item</th>
-                    <th style={{ padding: '12px 8px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Size</th>
-                    <th style={{ padding: '12px 8px', textAlign: 'center', fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Qty</th>
-                    <th style={{ padding: '12px 8px', textAlign: 'right', fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Price</th>
-                    <th style={{ padding: '12px 8px', textAlign: 'right', fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {invoice.items?.map((item, index) => (
-                    <tr key={index} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                      <td style={{ padding: '14px 8px', fontSize: 13, color: '#6b7280' }}>{index + 1}</td>
-                      <td style={{ padding: '14px 8px', fontSize: 13, color: '#111827', fontWeight: 500 }}>{item.title}</td>
-                      <td style={{ padding: '14px 8px', fontSize: 13, color: '#6b7280', textAlign: 'center' }}>{item.size || '-'}</td>
-                      <td style={{ padding: '14px 8px', fontSize: 13, color: '#6b7280', textAlign: 'center' }}>{item.quantity}</td>
-                      <td style={{ padding: '14px 8px', fontSize: 13, color: '#6b7280', textAlign: 'right' }}>₹{Number(item.price).toLocaleString('en-IN')}</td>
-                      <td style={{ padding: '14px 8px', fontSize: 14, color: '#111827', fontWeight: 600, textAlign: 'right' }}>₹{Number(item.price * item.quantity).toLocaleString('en-IN')}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Calculation Breakdown */}
-            <div style={{ maxWidth: 350, marginLeft: 'auto' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', fontSize: 14 }}>
-                <span style={{ color: '#6b7280' }}>Subtotal:</span>
-                <span style={{ fontWeight: 600, color: '#111827' }}>₹{Number(invoice.subtotal).toLocaleString('en-IN')}</span>
-              </div>
-              
-              {invoice.discount > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', fontSize: 14 }}>
-                  <span style={{ color: '#6b7280' }}>
-                    Discount {invoice.coupon_code && <span style={{ fontSize: 12 }}>({invoice.coupon_code})</span>}:
-                  </span>
-                  <span style={{ fontWeight: 600, color: '#ef4444' }}>- ₹{Number(invoice.discount).toLocaleString('en-IN')}</span>
+              {invoice.customer_phone && (
+                <div style={{ fontSize: 13, color: '#6b7280', marginTop: 4 }}>
+                  <span style={{ color: '#9ca3af' }}>Tel: </span>{invoice.customer_phone}
                 </div>
               )}
-              
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', fontSize: 14 }}>
-                <span style={{ color: '#6b7280' }}>Delivery Charge:</span>
-                <span style={{ fontWeight: 600, color: invoice.free_delivery ? '#22c55e' : '#111827' }}>
-                  {invoice.free_delivery ? 'FREE' : `₹${Number(invoice.delivery_charge).toLocaleString('en-IN')}`}
-                </span>
-              </div>
-              
-              <div style={{ borderTop: '2px solid #e5e7eb', marginTop: 8, paddingTop: 12, display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: 16, fontWeight: 700, color: '#111827' }}>Total Amount:</span>
-                <span style={{ fontSize: 18, fontWeight: 900, color: '#4A90E2' }}>₹{Number(invoice.total).toLocaleString('en-IN')}</span>
+              {invoice.customer_email && (
+                <div style={{ fontSize: 13, color: '#6b7280', marginTop: 2 }}>
+                  <span style={{ color: '#9ca3af' }}>Email: </span>{invoice.customer_email}
+                </div>
+              )}
+            </div>
+
+            {/* Invoice Meta */}
+            <div style={{ padding: '24px 32px', borderBottom: '1px solid #F3F4F6' }}>
+              <div style={{ fontSize: 10, fontWeight: 700, color: '#9CA3AF', letterSpacing: '0.14em', marginBottom: 12 }}>INVOICE DETAILS</div>
+              {[
+                ['Invoice Date',    fmtDate(invoice.date || invoice.created_at)],
+                ['Order ID',        '#' + invoice.order_id],
+                ['Payment Method',  payMethod],
+              ].map(([label, value]) => (
+                <div key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '5px 0', borderBottom: '1px solid #F9FAFB' }}>
+                  <span style={{ fontSize: 12, color: '#9ca3af' }}>{label}</span>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: '#111827', fontFamily: label === 'Order ID' ? 'monospace' : 'inherit' }}>{value}</span>
+                </div>
+              ))}
+              {invoice.paytm_txn_id && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0' }}>
+                  <span style={{ fontSize: 12, color: '#9ca3af' }}>Txn ID</span>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: '#374151', fontFamily: 'monospace' }}>{invoice.paytm_txn_id}</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* ── Items Table ──────────────────────────────────────────────── */}
+          <div style={{ padding: '0 32px 0' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 0 }}>
+              <thead>
+                <tr style={{ background: '#111827' }}>
+                  {['#','Product','Size','Qty','Unit Price','Amount'].map((h, i) => (
+                    <th key={h} style={{
+                      padding: '11px 10px',
+                      textAlign: i >= 3 ? 'right' : i === 0 ? 'center' : 'left',
+                      fontSize: 10, fontWeight: 700, color: '#fff',
+                      letterSpacing: '0.08em', textTransform: 'uppercase',
+                      whiteSpace: 'nowrap',
+                    }}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {invoice.items?.map((item, idx) => (
+                  <tr key={idx} className="inv-row" style={{ borderBottom: '1px solid #F3F4F6', background: '#fff', transition: 'background 0.1s' }}>
+                    <td style={{ padding: '14px 10px', textAlign: 'center', fontSize: 12, color: '#9ca3af', fontWeight: 600 }}>{idx + 1}</td>
+                    <td style={{ padding: '14px 10px' }}>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: '#111827' }}>{item.title}</div>
+                      {item.color && <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>Colour: {item.color}</div>}
+                    </td>
+                    <td style={{ padding: '14px 10px', fontSize: 13, color: '#6b7280', textAlign: 'left' }}>
+                      <span style={{ padding: '2px 8px', background: '#F3F4F6', borderRadius: 4, fontSize: 11, fontWeight: 600 }}>{item.size || '—'}</span>
+                    </td>
+                    <td style={{ padding: '14px 10px', fontSize: 13, fontWeight: 700, color: '#374151', textAlign: 'right' }}>{item.quantity}</td>
+                    <td style={{ padding: '14px 10px', fontSize: 13, color: '#6b7280', textAlign: 'right' }}>{Rs(item.price)}</td>
+                    <td style={{ padding: '14px 10px', fontSize: 14, fontWeight: 800, color: '#111827', textAlign: 'right' }}>{Rs(item.price * item.quantity)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* ── Totals ───────────────────────────────────────────────────── */}
+          <div style={{ padding: '24px 32px 28px', display: 'flex', justifyContent: 'flex-end' }}>
+            <div style={{ width: '100%', maxWidth: 320 }}>
+              {[
+                ['Subtotal',         Rs(subtotal),              false],
+                discount > 0 ? ['Discount',  '- ' + Rs(discount), 'discount'] : null,
+                ['Shipping',         shipping === 0 ? 'FREE' : Rs(shipping), false],
+              ].filter(Boolean).map(([label, value, type]) => (
+                <div key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 0', borderBottom: '1px solid #F3F4F6' }}>
+                  <span style={{ fontSize: 13, color: '#6b7280' }}>{label}</span>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: type === 'discount' ? '#059669' : '#374151' }}>{value}</span>
+                </div>
+              ))}
+              {/* Grand Total */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px', background: '#111827', borderRadius: 10, marginTop: 10 }}>
+                <span style={{ fontSize: 14, fontWeight: 700, color: '#fff', letterSpacing: '0.02em' }}>Grand Total</span>
+                <span style={{ fontSize: 20, fontWeight: 900, color: '#fff' }}>{Rs(total)}</span>
               </div>
             </div>
           </div>
 
-          {/* Invoice Footer */}
-          <div style={{ background: '#f9fafb', padding: '20px 24px', borderTop: '1px solid #e5e7eb' }}>
-            <p style={{ fontSize: 12, color: '#6b7280', textAlign: 'center', marginBottom: 8 }}>
-              Thank you for shopping with us! For any queries, contact us at supportnoren1@gmail.com or +91 798 462 6447
-            </p>
-            <p style={{ fontSize: 11, color: '#9ca3af', textAlign: 'center' }}>
-              This is a computer-generated invoice and does not require a physical signature.
-            </p>
+          {/* ── Footer ───────────────────────────────────────────────────── */}
+          <div style={{ background: '#F9FAFB', borderTop: '1px solid #F3F4F6', padding: '20px 32px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#111827', marginBottom: 2 }}>STAY STYLISH. STAY UNIQUE.</div>
+                <div style={{ fontSize: 11, color: '#9ca3af' }}>This invoice is computer generated and does not require a signature.</div>
+              </div>
+              <div style={{ textAlign: 'right', fontSize: 11, color: '#9ca3af', lineHeight: 1.7 }}>
+                <div>support@norenfastion.shop</div>
+                <div>www.norenfastion.shop</div>
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* Additional Info */}
-        <div style={{ marginTop: 20, padding: 16, background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb' }}>
-          <p style={{ fontSize: 12, color: '#6b7280', textAlign: 'center' }}>
-            Need help? Visit <a href="/" style={{ color: '#4A90E2', fontWeight: 600 }}>www.norenfastion.shop</a> or contact our support team
-          </p>
+        {/* ── Download Banner ───────────────────────────────────────────── */}
+        <div style={{ marginTop: 20, background: '#fff', borderRadius: 12, border: '1px solid #E5E7EB', padding: '18px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14 }}>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#111827', marginBottom: 2 }}>Save a copy of this invoice</div>
+            <div style={{ fontSize: 12, color: '#9ca3af' }}>Download the PDF to your device for your records</div>
+          </div>
+          <button onClick={handleDownload} disabled={downloading}
+            className="inv-btn-primary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '11px 22px', background: '#111827', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: downloading ? 'not-allowed' : 'pointer', opacity: downloading ? 0.6 : 1, whiteSpace: 'nowrap' }}>
+            <IconDownload />
+            {downloading ? 'Downloading…' : 'Download Invoice PDF'}
+          </button>
+        </div>
+
+        {/* ── Help ────────────────────────────────────────────────────── */}
+        <div style={{ marginTop: 10, textAlign: 'center', fontSize: 12, color: '#9ca3af', padding: '8px 0' }}>
+          Need help? Contact us at{' '}
+          <a href="mailto:support@norenfastion.shop" style={{ color: '#111827', fontWeight: 600, textDecoration: 'none' }}>support@norenfastion.shop</a>
         </div>
       </div>
     </div>
