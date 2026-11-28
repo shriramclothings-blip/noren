@@ -156,25 +156,28 @@ export default function Orders() {
                           style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 10, background: '#c9a96e', color: '#fff', fontSize: 13, fontWeight: 600, textDecoration: 'none' }}>
                           <Truck size={14} /> Track Order
                         </Link>
-                        {order.payment_status === 'paid' && order.invoice_number && (
+
+                        {/* Invoice download – available for all orders that have an invoice number */}
+                        {order.invoice_number && (
                           <>
                             <button onClick={() => handleDownloadInvoice(order.id, order.invoice_number)}
                               disabled={downloading === order.id}
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 10, background: '#4A90E2', color: '#fff', fontSize: 13, fontWeight: 600, border: 'none', cursor: downloading === order.id ? 'not-allowed' : 'pointer', opacity: downloading === order.id ? 0.6 : 1 }}>
-                              {downloading === order.id ? '...' : <><Download size={14} /> Invoice</>}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 10, background: '#111827', color: '#fff', fontSize: 13, fontWeight: 600, border: 'none', cursor: downloading === order.id ? 'not-allowed' : 'pointer', opacity: downloading === order.id ? 0.6 : 1 }}>
+                              {downloading === order.id ? 'Downloading…' : <><Download size={14} /> Invoice</>}
                             </button>
                             <button onClick={() => handleEmailInvoice(order.id, order.invoice_number)}
                               disabled={sending?.orderId === order.id && sending?.type === 'email'}
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 10, border: '1.5px solid #4A90E2', color: '#4A90E2', fontSize: 13, fontWeight: 600, background: '#fff', cursor: (sending?.orderId === order.id && sending?.type === 'email') ? 'not-allowed' : 'pointer', opacity: (sending?.orderId === order.id && sending?.type === 'email') ? 0.6 : 1 }}>
-                              {(sending?.orderId === order.id && sending?.type === 'email') ? '...' : <><Mail size={14} /> Email</>}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 10, border: '1.5px solid #111827', color: '#111827', fontSize: 13, fontWeight: 600, background: '#fff', cursor: (sending?.orderId === order.id && sending?.type === 'email') ? 'not-allowed' : 'pointer', opacity: (sending?.orderId === order.id && sending?.type === 'email') ? 0.6 : 1 }}>
+                              {(sending?.orderId === order.id && sending?.type === 'email') ? 'Sending…' : <><Mail size={14} /> Email</>}
                             </button>
                             <button onClick={() => handleWhatsAppInvoice(order.id, order.invoice_number)}
                               disabled={sending?.orderId === order.id && sending?.type === 'whatsapp'}
                               style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 10, border: '1.5px solid #25D366', color: '#25D366', fontSize: 13, fontWeight: 600, background: '#fff', cursor: (sending?.orderId === order.id && sending?.type === 'whatsapp') ? 'not-allowed' : 'pointer', opacity: (sending?.orderId === order.id && sending?.type === 'whatsapp') ? 0.6 : 1 }}>
-                              {(sending?.orderId === order.id && sending?.type === 'whatsapp') ? '...' : <><MessageCircle size={14} /> WhatsApp</>}
+                              {(sending?.orderId === order.id && sending?.type === 'whatsapp') ? 'Sending…' : <><MessageCircle size={14} /> WhatsApp</>}
                             </button>
                           </>
                         )}
+
                         {!['shipped','delivered','cancelled','refunded'].includes(order.status) && (
                           <Link to={`/track-order/${order.id}`}
                             style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 10, border: '1.5px solid #ef4444', color: '#ef4444', fontSize: 13, fontWeight: 600, textDecoration: 'none', background: '#fff' }}>
