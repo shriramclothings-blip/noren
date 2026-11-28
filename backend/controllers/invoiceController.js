@@ -1,0 +1,744 @@
+/**
+ * Invoice Controller
+ * Handles invoice generation, download, email, WhatsApp delivery, and admin management
+ */
+
+const { pool } = require('../config/db');
+const { generateInvoicePDF, getInvoiceByToken, searchInvoiceByNumber, getCompanySettings } = require('../services/invoiceGenerator');
+const { sendMail } = require('../services/mailService');
+const path = require('path');
+const fs = require('fs').promises;
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Helper: Track Invoice Download
+// ══════════════════════════════════════════════════════════════════════════════
+const trackDownload = async (orderId, invoiceNumber, userId, downloadType, req) => {
+  const ip = req.headers['cf-connecting-ip'] || 
+             req.headers['x-forwarded-for']?.split(',')[0].trim() ||
+             req.socket?.remoteAddress || '';
+  const userAgent = req.headers['user-agent'] || '';
+
+  await pool.query(
+    `INSERT INTO src_invoice_downloads (order_id, invoice_number, downloaded_by, download_type, ip_address, user_agent)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [orderId, invoiceNumber, userId, downloadType, ip.slice(0, 60), userAgent.slice(0, 500)]
+  );
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Helper: Log Admin Action
+// ══════════════════════════════════════════════════════════════════════════════
+const logAdminAction = async (adminId, invoiceNumber, orderId, action, details, req) => {
+  const ip = req.headers['cf-connecting-ip'] || 
+             req.headers['x-forwarded-for']?.split(',')[0].trim() ||
+             req.socket?.remoteAddress || '';
+
+  await pool.query(
+    `INSERT INTO src_invoice_admin_logs (admin_id, invoice_number, order_id, action, details, ip_address)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [adminId, invoiceNumber, orderId, action, details || {}, ip.slice(0, 60)]
+  );
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 1. Download Invoice PDF (User)
+// ══════════════════════════════════════════════════════════════════════════════
+const downloadInvoice = async (req, res) => {
+  try {
+    const { orderId } = req.params;
+
+    // Verify order belongs to user
+    const orderCheck = await pool.query(
+      'SELECT id, invoice_number, order_id FROM src_orders WHERE id = $1 AND user_id = $2',
+      [orderId, req.user.id]
+    );
+
+    if (orderCheck.rows.length === 0) {
+      return res.status(404).json({ message: 'Order not found or access denied' });
+    }
+
+    const order = orderCheck.rows[0];
+
+    if (!order.invoice_number) {
+      return res.status(400).json({ message: 'Invoice not generated for this order yet' });
+    }
+
+    // Generate PDF
+    const { doc, invoiceNumber } = await generateInvoicePDF(orderId);
+
+    // Track download
+    await trackDownload(orderId, invoiceNumber, req.user.id, 'pdf', req);
+
+    // Set response headers
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Invoice_${invoiceNumber}.pdf"`);
+
+    // Pipe PDF to response
+    doc.pipe(res);
+    doc.end();
+
+  } catch (error) {
+    console.error('Download invoice error:', error);
+    res.status(500).json({ message: 'Failed to generate invoice', error: error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 2. Email Invoice (User)
+// ══════════════════════════════════════════════════════════════════════════════
+const emailInvoice = async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    const { email } = req.body; // Optional: send to different email
+
+    // Verify order belongs to user
+    const orderCheck = await pool.query(
+      `SELECT o.id, o.invoice_number, o.order_id, o.full_name, o.email as order_email, u.email as user_email
+       FROM src_orders o
+       LEFT JOIN src_users u ON u.id = o.user_id
+       WHERE o.id = $1 AND o.user_id = $2`,
+      [orderId, req.user.id]
+    );
+
+    if (orderCheck.rows.length === 0) {
+      return res.status(404).json({ message: 'Order not found or access denied' });
+    }
+
+    const order = orderCheck.rows[0];
+    const targetEmail = email || order.order_email || order.user_email;
+
+    if (!targetEmail) {
+      return res.status(400).json({ message: 'No email address available' });
+    }
+
+    // Generate PDF
+    const { doc, invoiceNumber } = await generateInvoicePDF(orderId);
+
+    // Convert stream to buffer
+    const chunks = [];
+    doc.on('data', (chunk) => chunks.push(chunk));
+    
+    await new Promise((resolve, reject) => {
+      doc.on('end', resolve);
+      doc.on('error', reject);
+      doc.end();
+    });
+
+    const pdfBuffer = Buffer.concat(chunks);
+
+    // Get company settings for email
+    const company = await getCompanySettings();
+
+    // Send email with attachment
+    await sendMail(
+      targetEmail,
+      `Invoice ${invoiceNumber} - ${company.company_name}`,
+      `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+          <h2 style="color: #4A90E2;">Invoice ${invoiceNumber}</h2>
+          <p>Dear ${order.full_name},</p>
+          <p>Thank you for your order! Please find your invoice attached to this email.</p>
+          <div style="background: #f5f5f5; padding: 15px; margin: 20px 0; border-radius: 5px;">
+            <p style="margin: 5px 0;"><strong>Invoice Number:</strong> ${invoiceNumber}</p>
+            <p style="margin: 5px 0;"><strong>Order ID:</strong> ${order.order_id}</p>
+          </div>
+          <p>If you have any questions, please contact us at ${company.email} or ${company.phone}.</p>
+          <p style="margin-top: 30px;">Best regards,<br>${company.company_name}</p>
+        </div>
+      `,
+      [{
+        filename: `Invoice_${invoiceNumber}.pdf`,
+        content: pdfBuffer,
+        contentType: 'application/pdf'
+      }]
+    );
+
+    // Track download
+    await trackDownload(orderId, invoiceNumber, req.user.id, 'email', req);
+
+    res.json({ success: true, message: 'Invoice sent to your email successfully' });
+
+  } catch (error) {
+    console.error('Email invoice error:', error);
+    res.status(500).json({ message: 'Failed to email invoice', error: error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 3. Send Invoice via WhatsApp (User)
+// ══════════════════════════════════════════════════════════════════════════════
+const whatsappInvoice = async (req, res) => {
+  try {
+    const { orderId } = req.params;
+
+    // Verify order belongs to user
+    const orderCheck = await pool.query(
+      `SELECT o.*, u.name as user_name
+       FROM src_orders o
+       LEFT JOIN src_users u ON u.id = o.user_id
+       WHERE o.id = $1 AND o.user_id = $2`,
+      [orderId, req.user.id]
+    );
+
+    if (orderCheck.rows.length === 0) {
+      return res.status(404).json({ message: 'Order not found or access denied' });
+    }
+
+    const order = orderCheck.rows[0];
+
+    if (!order.invoice_number || !order.invoice_token) {
+      return res.status(400).json({ message: 'Invoice not ready yet' });
+    }
+
+    // Get WhatsApp service
+    const { sendWhatsAppMessage } = require('../utils/whatsappNotifications');
+    const company = await getCompanySettings();
+
+    const baseUrl = process.env.SITE_URL || 'https://www.norenfastion.shop';
+    const invoiceUrl = `${baseUrl}/invoice/${order.invoice_token}`;
+
+    const message = `🧾 *Invoice ${order.invoice_number}*
+
+Dear ${order.full_name},
+
+Your invoice is ready! 
+
+📦 Order ID: ${order.order_id}
+💰 Total Amount: ₹${Number(order.total).toLocaleString('en-IN')}
+📅 Date: ${new Date(order.created_at).toLocaleDateString('en-IN')}
+
+View/Download Invoice: ${invoiceUrl}
+
+Thank you for shopping with ${company.company_name}!
+
+For support: ${company.phone}`;
+
+    // Send WhatsApp message
+    await sendWhatsAppMessage(order.mobile, message);
+
+    // Track download
+    await trackDownload(orderId, order.invoice_number, req.user.id, 'whatsapp', req);
+
+    res.json({ success: true, message: 'Invoice sent to WhatsApp successfully' });
+
+  } catch (error) {
+    console.error('WhatsApp invoice error:', error);
+    res.status(500).json({ message: 'Failed to send invoice via WhatsApp', error: error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 4. Get Invoice by Token (Public - for QR code access)
+// ══════════════════════════════════════════════════════════════════════════════
+const getInvoicePublic = async (req, res) => {
+  try {
+    const { token } = req.params;
+
+    const invoice = await getInvoiceByToken(token);
+
+    if (!invoice) {
+      return res.status(404).json({ message: 'Invoice not found' });
+    }
+
+    res.json({
+      success: true,
+      invoice: {
+        invoice_number: invoice.invoice_number,
+        order_id: invoice.order_id,
+        date: invoice.invoice_generated_at || invoice.created_at,
+        customer_name: invoice.full_name,
+        customer_email: invoice.email,
+        customer_phone: invoice.mobile,
+        address: {
+          line1: invoice.address,
+          landmark: invoice.landmark,
+          city: invoice.city,
+          state: invoice.state,
+          pincode: invoice.pincode
+        },
+        items: invoice.items || [],
+        subtotal: invoice.subtotal,
+        discount: invoice.discount_amount,
+        coupon_code: invoice.coupon_code,
+        delivery_charge: invoice.delivery_charge,
+        free_delivery: invoice.free_delivery_applied,
+        total: invoice.total,
+        payment_method: invoice.payment_method,
+        payment_status: invoice.payment_status,
+        notes: invoice.notes
+      }
+    });
+
+  } catch (error) {
+    console.error('Get invoice public error:', error);
+    res.status(500).json({ message: 'Failed to fetch invoice', error: error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 5. Download Invoice by Token (Public PDF download)
+// ══════════════════════════════════════════════════════════════════════════════
+const downloadInvoiceByToken = async (req, res) => {
+  try {
+    const { token } = req.params;
+
+    const invoice = await getInvoiceByToken(token);
+
+    if (!invoice) {
+      return res.status(404).json({ message: 'Invoice not found' });
+    }
+
+    // Generate PDF
+    const { doc, invoiceNumber } = await generateInvoicePDF(invoice.id);
+
+    // Set response headers
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Invoice_${invoiceNumber}.pdf"`);
+
+    // Pipe PDF to response
+    doc.pipe(res);
+    doc.end();
+
+  } catch (error) {
+    console.error('Download invoice by token error:', error);
+    res.status(500).json({ message: 'Failed to generate invoice', error: error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ADMIN FEATURES
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 6. Admin: Search Invoice by Number
+// ══════════════════════════════════════════════════════════════════════════════
+const adminSearchInvoice = async (req, res) => {
+  try {
+    const { invoiceNumber } = req.params;
+
+    const invoice = await searchInvoiceByNumber(invoiceNumber);
+
+    if (!invoice) {
+      return res.status(404).json({ message: 'Invoice not found' });
+    }
+
+    // Log admin action
+    await logAdminAction(req.user.id, invoiceNumber, invoice.id, 'search', { query: invoiceNumber }, req);
+
+    res.json({
+      success: true,
+      invoice: {
+        id: invoice.id,
+        invoice_number: invoice.invoice_number,
+        invoice_token: invoice.invoice_token,
+        order_id: invoice.order_id,
+        date: invoice.invoice_generated_at || invoice.created_at,
+        customer_name: invoice.full_name,
+        customer_email: invoice.email,
+        customer_phone: invoice.mobile,
+        address: {
+          line1: invoice.address,
+          landmark: invoice.landmark,
+          city: invoice.city,
+          state: invoice.state,
+          pincode: invoice.pincode
+        },
+        items: invoice.items || [],
+        subtotal: invoice.subtotal,
+        discount: invoice.discount_amount,
+        coupon_code: invoice.coupon_code,
+        delivery_charge: invoice.delivery_charge,
+        total: invoice.total,
+        payment_method: invoice.payment_method,
+        payment_status: invoice.payment_status,
+        order_status: invoice.status
+      }
+    });
+
+  } catch (error) {
+    console.error('Admin search invoice error:', error);
+    res.status(500).json({ message: 'Failed to search invoice', error: error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 7. Admin: Get All Invoices with Filters
+// ══════════════════════════════════════════════════════════════════════════════
+const adminGetAllInvoices = async (req, res) => {
+  try {
+    const { page = 1, limit = 20, status, payment_status, search, from_date, to_date } = req.query;
+    const offset = (page - 1) * limit;
+
+    let query = `
+      SELECT o.id, o.invoice_number, o.order_id, o.full_name, o.email, o.mobile,
+             o.total, o.payment_status, o.payment_method, o.status,
+             o.invoice_generated_at, o.created_at,
+             COUNT(*) OVER() as total_count
+      FROM src_orders o
+      WHERE o.invoice_number IS NOT NULL
+    `;
+
+    const params = [];
+    let paramIndex = 1;
+
+    if (status) {
+      query += ` AND o.status = $${paramIndex}`;
+      params.push(status);
+      paramIndex++;
+    }
+
+    if (payment_status) {
+      query += ` AND o.payment_status = $${paramIndex}`;
+      params.push(payment_status);
+      paramIndex++;
+    }
+
+    if (search) {
+      query += ` AND (o.invoice_number ILIKE $${paramIndex} OR o.order_id ILIKE $${paramIndex} OR o.full_name ILIKE $${paramIndex} OR o.email ILIKE $${paramIndex} OR o.mobile ILIKE $${paramIndex})`;
+      params.push(`%${search}%`);
+      paramIndex++;
+    }
+
+    if (from_date) {
+      query += ` AND o.invoice_generated_at >= $${paramIndex}`;
+      params.push(from_date);
+      paramIndex++;
+    }
+
+    if (to_date) {
+      query += ` AND o.invoice_generated_at <= $${paramIndex}`;
+      params.push(to_date);
+      paramIndex++;
+    }
+
+    query += ` ORDER BY o.invoice_generated_at DESC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
+    params.push(limit, offset);
+
+    const result = await pool.query(query, params);
+
+    const totalCount = result.rows.length > 0 ? parseInt(result.rows[0].total_count) : 0;
+    const totalPages = Math.ceil(totalCount / limit);
+
+    res.json({
+      success: true,
+      invoices: result.rows.map(row => {
+        const { total_count, ...invoice } = row;
+        return invoice;
+      }),
+      pagination: {
+        page: parseInt(page),
+        limit: parseInt(limit),
+        total: totalCount,
+        totalPages
+      }
+    });
+
+  } catch (error) {
+    console.error('Admin get all invoices error:', error);
+    res.status(500).json({ message: 'Failed to fetch invoices', error: error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 8. Admin: Download Invoice
+// ══════════════════════════════════════════════════════════════════════════════
+const adminDownloadInvoice = async (req, res) => {
+  try {
+    const { orderId } = req.params;
+
+    const orderCheck = await pool.query(
+      'SELECT id, invoice_number FROM src_orders WHERE id = $1',
+      [orderId]
+    );
+
+    if (orderCheck.rows.length === 0) {
+      return res.status(404).json({ message: 'Order not found' });
+    }
+
+    const order = orderCheck.rows[0];
+
+    if (!order.invoice_number) {
+      return res.status(400).json({ message: 'Invoice not generated for this order' });
+    }
+
+    // Log admin action
+    await logAdminAction(req.user.id, order.invoice_number, orderId, 'download', null, req);
+
+    // Track download
+    await trackDownload(orderId, order.invoice_number, req.user.id, 'admin', req);
+
+    // Generate PDF
+    const { doc, invoiceNumber } = await generateInvoicePDF(orderId);
+
+    // Set response headers
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Invoice_${invoiceNumber}.pdf"`);
+
+    // Pipe PDF to response
+    doc.pipe(res);
+    doc.end();
+
+  } catch (error) {
+    console.error('Admin download invoice error:', error);
+    res.status(500).json({ message: 'Failed to generate invoice', error: error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 9. Admin: Send Invoice to Customer (Email/WhatsApp)
+// ══════════════════════════════════════════════════════════════════════════════
+const adminSendInvoice = async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    const { method, email, phone } = req.body; // method: 'email' or 'whatsapp'
+
+    const orderCheck = await pool.query(
+      `SELECT o.*, u.name as user_name
+       FROM src_orders o
+       LEFT JOIN src_users u ON u.id = o.user_id
+       WHERE o.id = $1`,
+      [orderId]
+    );
+
+    if (orderCheck.rows.length === 0) {
+      return res.status(404).json({ message: 'Order not found' });
+    }
+
+    const order = orderCheck.rows[0];
+
+    if (!order.invoice_number) {
+      return res.status(400).json({ message: 'Invoice not generated for this order' });
+    }
+
+    if (method === 'email') {
+      const targetEmail = email || order.email;
+      if (!targetEmail) {
+        return res.status(400).json({ message: 'Email address required' });
+      }
+
+      // Generate PDF
+      const { doc, invoiceNumber } = await generateInvoicePDF(orderId);
+
+      const chunks = [];
+      doc.on('data', (chunk) => chunks.push(chunk));
+      
+      await new Promise((resolve, reject) => {
+        doc.on('end', resolve);
+        doc.on('error', reject);
+        doc.end();
+      });
+
+      const pdfBuffer = Buffer.concat(chunks);
+      const company = await getCompanySettings();
+
+      await sendMail(
+        targetEmail,
+        `Invoice ${invoiceNumber} - ${company.company_name}`,
+        `
+          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+            <h2 style="color: #4A90E2;">Invoice ${invoiceNumber}</h2>
+            <p>Dear ${order.full_name},</p>
+            <p>Please find your invoice attached to this email.</p>
+            <div style="background: #f5f5f5; padding: 15px; margin: 20px 0; border-radius: 5px;">
+              <p style="margin: 5px 0;"><strong>Invoice Number:</strong> ${invoiceNumber}</p>
+              <p style="margin: 5px 0;"><strong>Order ID:</strong> ${order.order_id}</p>
+              <p style="margin: 5px 0;"><strong>Amount:</strong> ₹${Number(order.total).toLocaleString('en-IN')}</p>
+            </div>
+            <p>For support: ${company.email} or ${company.phone}</p>
+            <p style="margin-top: 30px;">Best regards,<br>${company.company_name}</p>
+          </div>
+        `,
+        [{
+          filename: `Invoice_${invoiceNumber}.pdf`,
+          content: pdfBuffer,
+          contentType: 'application/pdf'
+        }]
+      );
+
+      await logAdminAction(req.user.id, order.invoice_number, orderId, 'send_email', { email: targetEmail }, req);
+
+      res.json({ success: true, message: 'Invoice sent via email successfully' });
+
+    } else if (method === 'whatsapp') {
+      const targetPhone = phone || order.mobile;
+      if (!targetPhone) {
+        return res.status(400).json({ message: 'Phone number required' });
+      }
+
+      const { sendWhatsAppMessage } = require('../utils/whatsappNotifications');
+      const company = await getCompanySettings();
+
+      const baseUrl = process.env.SITE_URL || 'https://www.norenfastion.shop';
+      const invoiceUrl = `${baseUrl}/invoice/${order.invoice_token}`;
+
+      const message = `🧾 *Invoice ${order.invoice_number}*
+
+Dear ${order.full_name},
+
+Your invoice is ready!
+
+📦 Order ID: ${order.order_id}
+💰 Total: ₹${Number(order.total).toLocaleString('en-IN')}
+
+View/Download: ${invoiceUrl}
+
+${company.company_name}
+${company.phone}`;
+
+      await sendWhatsAppMessage(targetPhone, message);
+
+      await logAdminAction(req.user.id, order.invoice_number, orderId, 'send_whatsapp', { phone: targetPhone }, req);
+
+      res.json({ success: true, message: 'Invoice sent via WhatsApp successfully' });
+
+    } else {
+      return res.status(400).json({ message: 'Invalid method. Use "email" or "whatsapp"' });
+    }
+
+  } catch (error) {
+    console.error('Admin send invoice error:', error);
+    res.status(500).json({ message: 'Failed to send invoice', error: error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 10. Admin: Get Invoice Statistics
+// ══════════════════════════════════════════════════════════════════════════════
+const adminGetInvoiceStats = async (req, res) => {
+  try {
+    const stats = await pool.query(`
+      SELECT 
+        COUNT(*) as total_invoices,
+        COUNT(CASE WHEN payment_status = 'paid' THEN 1 END) as paid_invoices,
+        COUNT(CASE WHEN payment_status = 'pending' THEN 1 END) as pending_invoices,
+        SUM(CASE WHEN payment_status = 'paid' THEN total ELSE 0 END) as total_revenue,
+        COUNT(CASE WHEN DATE(invoice_generated_at) = CURRENT_DATE THEN 1 END) as today_invoices,
+        COUNT(CASE WHEN DATE(invoice_generated_at) >= CURRENT_DATE - INTERVAL '7 days' THEN 1 END) as week_invoices,
+        COUNT(CASE WHEN DATE(invoice_generated_at) >= CURRENT_DATE - INTERVAL '30 days' THEN 1 END) as month_invoices
+      FROM src_orders
+      WHERE invoice_number IS NOT NULL
+    `);
+
+    const downloadStats = await pool.query(`
+      SELECT 
+        download_type,
+        COUNT(*) as count
+      FROM src_invoice_downloads
+      GROUP BY download_type
+    `);
+
+    res.json({
+      success: true,
+      stats: stats.rows[0],
+      downloadStats: downloadStats.rows
+    });
+
+  } catch (error) {
+    console.error('Admin get invoice stats error:', error);
+    res.status(500).json({ message: 'Failed to fetch statistics', error: error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 11. Admin: Update Company Settings
+// ══════════════════════════════════════════════════════════════════════════════
+const adminUpdateCompanySettings = async (req, res) => {
+  try {
+    const {
+      company_name,
+      company_tagline,
+      address,
+      phone,
+      email,
+      website,
+      gstin,
+      pan,
+      invoice_footer,
+      invoice_prefix,
+      logo_url,
+      signature_url,
+      terms_conditions
+    } = req.body;
+
+    // Check if settings exist
+    const existing = await pool.query('SELECT id FROM src_company_settings LIMIT 1');
+
+    let result;
+    if (existing.rows.length === 0) {
+      // Insert new
+      result = await pool.query(
+        `INSERT INTO src_company_settings 
+         (company_name, company_tagline, address, phone, email, website, gstin, pan, 
+          invoice_footer, invoice_prefix, logo_url, signature_url, terms_conditions)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         RETURNING *`,
+        [company_name, company_tagline, address, phone, email, website, gstin, pan,
+         invoice_footer, invoice_prefix, logo_url, signature_url, terms_conditions]
+      );
+    } else {
+      // Update existing
+      result = await pool.query(
+        `UPDATE src_company_settings 
+         SET company_name = COALESCE($1, company_name),
+             company_tagline = COALESCE($2, company_tagline),
+             address = COALESCE($3, address),
+             phone = COALESCE($4, phone),
+             email = COALESCE($5, email),
+             website = COALESCE($6, website),
+             gstin = COALESCE($7, gstin),
+             pan = COALESCE($8, pan),
+             invoice_footer = COALESCE($9, invoice_footer),
+             invoice_prefix = COALESCE($10, invoice_prefix),
+             logo_url = COALESCE($11, logo_url),
+             signature_url = COALESCE($12, signature_url),
+             terms_conditions = COALESCE($13, terms_conditions),
+             updated_at = NOW()
+         WHERE id = $14
+         RETURNING *`,
+        [company_name, company_tagline, address, phone, email, website, gstin, pan,
+         invoice_footer, invoice_prefix, logo_url, signature_url, terms_conditions, existing.rows[0].id]
+      );
+    }
+
+    await logAdminAction(req.user.id, null, null, 'update_settings', { fields: Object.keys(req.body) }, req);
+
+    res.json({ success: true, settings: result.rows[0] });
+
+  } catch (error) {
+    console.error('Admin update company settings error:', error);
+    res.status(500).json({ message: 'Failed to update settings', error: error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 12. Admin: Get Company Settings
+// ══════════════════════════════════════════════════════════════════════════════
+const adminGetCompanySettings = async (req, res) => {
+  try {
+    const settings = await getCompanySettings();
+    res.json({ success: true, settings });
+  } catch (error) {
+    console.error('Admin get company settings error:', error);
+    res.status(500).json({ message: 'Failed to fetch settings', error: error.message });
+  }
+};
+
+module.exports = {
+  // User endpoints
+  downloadInvoice,
+  emailInvoice,
+  whatsappInvoice,
+  
+  // Public endpoints
+  getInvoicePublic,
+  downloadInvoiceByToken,
+  
+  // Admin endpoints
+  adminSearchInvoice,
+  adminGetAllInvoices,
+  adminDownloadInvoice,
+  adminSendInvoice,
+  adminGetInvoiceStats,
+  adminUpdateCompanySettings,
+  adminGetCompanySettings
+};

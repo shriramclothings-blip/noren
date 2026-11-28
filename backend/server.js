@@ -180,7 +180,8 @@ app.use('/api/erp/communications', require('./routes/communications'));
 app.use('/api/erp/email', require('./routes/email'));
 app.use('/api/erp/pos', require('./routes/pos'));
 app.use('/api/erp/pos/integration', require('./routes/posIntegration'));
-app.use('/api/invoices', require('./routes/publicInvoice'));
+// Invoice system (includes both public and protected routes)
+app.use('/api/invoices', require('./routes/invoiceRoutes'));
 app.use('/api/erp/inventory', require('./routes/inventory'));
 app.use('/api/erp/customers', require('./routes/customers'));
 app.use('/api/erp/brands', require('./routes/brands'));

@@ -46,6 +46,7 @@ const MyBilling          = lazy(() => import('./pages/billing/MyBilling'));
 const ScanQR             = lazy(() => import('./pages/billing/ScanQR'));
 const DigitalInvoice     = lazy(() => import('./pages/billing/DigitalInvoice'));
 const BillingHelp        = lazy(() => import('./pages/billing/BillingHelp'));
+const InvoiceViewer      = lazy(() => import('./pages/InvoiceViewer'));
 
 function Loader() {
   return (
@@ -92,6 +93,9 @@ export default function App() {
 
             {/* Public order tracking — standalone, no navbar/footer, NO login required */}
             <Route path="/order-track/:token" element={<PublicOrderTracking />} />
+            
+            {/* Public invoice viewer — QR code access, no login required */}
+            <Route path="/invoice/:token" element={<InvoiceViewer />} />
 
             {/* Public + user routes with layout */}
             <Route path="/*" element={
