@@ -365,10 +365,6 @@ const initDB = async () => {
         END IF;
       END $$;
 
-      -- Auto-migrate user_code column in src_users
-      ALTER TABLE src_users ADD COLUMN IF NOT EXISTS user_code VARCHAR(10) UNIQUE;
-      CREATE INDEX IF NOT EXISTS idx_src_users_user_code ON src_users(user_code);
-
       CREATE TABLE IF NOT EXISTS src_social_media_blobs (
         filename VARCHAR(255) PRIMARY KEY,
         mimetype VARCHAR(100) NOT NULL,
@@ -420,6 +416,10 @@ const initDB = async () => {
         auth_provider VARCHAR(20) DEFAULT 'local' CHECK (auth_provider IN ('local','google')),
         created_at TIMESTAMP DEFAULT NOW()
       );
+
+      -- Add user_code column AFTER src_users is created (safe for new + existing DBs)
+      ALTER TABLE src_users ADD COLUMN IF NOT EXISTS user_code VARCHAR(10) UNIQUE;
+      CREATE INDEX IF NOT EXISTS idx_src_users_user_code ON src_users(user_code);
 
       CREATE TABLE IF NOT EXISTS src_categories (
         id SERIAL PRIMARY KEY,
