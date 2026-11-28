@@ -25,8 +25,7 @@ async function ensureSuperAdmin() {
                                 WHEN src_users.password = 'whatsapp_login' OR src_users.password IS NULL
                                 THEN EXCLUDED.password
                                 ELSE src_users.password
-                              END,
-                   updated_at = CURRENT_TIMESTAMP
+                              END
              RETURNING id, name, email, role, (xmax = 0) AS inserted`,
             [adminName, adminEmail, hashedPassword]
         );
