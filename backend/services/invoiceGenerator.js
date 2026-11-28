@@ -105,7 +105,7 @@ const generateInvoicePDF = async (orderId) => {
        FROM src_order_items oi WHERE oi.order_id = o.id) AS items,
       u.name  AS user_name,
       u.email AS user_email,
-      u.mobile AS user_mobile
+      u.phone AS user_mobile
     FROM src_orders o
     LEFT JOIN src_users u ON u.id = o.user_id
     WHERE o.id = $1
