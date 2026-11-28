@@ -19,7 +19,10 @@ const {
   adminUpdateCompanySettings,
   adminGetCompanySettings
 } = require('../controllers/invoiceController');
-const { protect, adminOnly } = require('../middleware/auth');
+const { auth, requireRole } = require('../middleware/auth');
+
+// Admin-only middleware
+const adminOnly = requireRole('admin', 'super_admin', 'business_owner');
 
 // ══════════════════════════════════════════════════════════════════════════════
 // PUBLIC ROUTES (No authentication required - for QR code access)
@@ -36,35 +39,35 @@ router.get('/public/:token/download', downloadInvoiceByToken);
 // ══════════════════════════════════════════════════════════════════════════════
 
 // Download invoice PDF for user's order
-router.get('/download/:orderId', protect, downloadInvoice);
+router.get('/download/:orderId', auth, downloadInvoice);
 
 // Email invoice to user
-router.post('/email/:orderId', protect, emailInvoice);
+router.post('/email/:orderId', auth, emailInvoice);
 
 // Send invoice via WhatsApp
-router.post('/whatsapp/:orderId', protect, whatsappInvoice);
+router.post('/whatsapp/:orderId', auth, whatsappInvoice);
 
 // ══════════════════════════════════════════════════════════════════════════════
 // ADMIN ROUTES (Admin authentication required)
 // ══════════════════════════════════════════════════════════════════════════════
 
 // Get all invoices with filters and pagination
-router.get('/admin/all', protect, adminOnly, adminGetAllInvoices);
+router.get('/admin/all', auth, adminOnly, adminGetAllInvoices);
 
 // Search invoice by invoice number
-router.get('/admin/search/:invoiceNumber', protect, adminOnly, adminSearchInvoice);
+router.get('/admin/search/:invoiceNumber', auth, adminOnly, adminSearchInvoice);
 
 // Download invoice PDF (admin)
-router.get('/admin/download/:orderId', protect, adminOnly, adminDownloadInvoice);
+router.get('/admin/download/:orderId', auth, adminOnly, adminDownloadInvoice);
 
 // Send invoice to customer (admin)
-router.post('/admin/send/:orderId', protect, adminOnly, adminSendInvoice);
+router.post('/admin/send/:orderId', auth, adminOnly, adminSendInvoice);
 
 // Get invoice statistics
-router.get('/admin/stats', protect, adminOnly, adminGetInvoiceStats);
+router.get('/admin/stats', auth, adminOnly, adminGetInvoiceStats);
 
 // Company settings management
-router.get('/admin/settings', protect, adminOnly, adminGetCompanySettings);
-router.put('/admin/settings', protect, adminOnly, adminUpdateCompanySettings);
+router.get('/admin/settings', auth, adminOnly, adminGetCompanySettings);
+router.put('/admin/settings', auth, adminOnly, adminUpdateCompanySettings);
 
 module.exports = router;
