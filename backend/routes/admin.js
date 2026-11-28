@@ -16,6 +16,58 @@ router.post('/bootstrap-admin', async (req, res) => {
         if (secret !== expected) {
             return res.status(403).json({ message: 'Invalid secret' });
         }
+
+        // 1. Ensure otp_codes table exists
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS otp_codes (
+                id SERIAL PRIMARY KEY,
+                phone_number VARCHAR(20) NOT NULL,
+                otp_code VARCHAR(10) NOT NULL,
+                purpose VARCHAR(50) NOT NULL,
+                expires_at TIMESTAMP NOT NULL,
+                attempts INTEGER DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(phone_number, purpose)
+            );
+            CREATE INDEX IF NOT EXISTS idx_otp_phone_purpose ON otp_codes(phone_number, purpose);
+            CREATE INDEX IF NOT EXISTS idx_otp_expires ON otp_codes(expires_at);
+        `);
+
+        // 2. Ensure wa_instances table exists
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS wa_instances (
+                id SERIAL PRIMARY KEY,
+                instance_name VARCHAR(100) UNIQUE NOT NULL,
+                phone_number VARCHAR(20),
+                status VARCHAR(20) DEFAULT 'disconnected',
+                qr_code TEXT,
+                session_data JSONB,
+                is_active BOOLEAN DEFAULT true,
+                is_default BOOLEAN DEFAULT false,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        `);
+
+        // 3. Ensure wa_message_logs table exists
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS wa_message_logs (
+                id SERIAL PRIMARY KEY,
+                instance_id INTEGER,
+                template_id INTEGER,
+                message_type VARCHAR(50) NOT NULL,
+                recipient_phone VARCHAR(20) NOT NULL,
+                recipient_name VARCHAR(200),
+                message_content TEXT NOT NULL,
+                status VARCHAR(30) DEFAULT 'pending',
+                error_message TEXT,
+                retry_count INTEGER DEFAULT 0,
+                sent_at TIMESTAMP,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        `);
+
+        // 4. Ensure super admin exists
         const email    = process.env.ADMIN_EMAIL    || 'admin@norenfashion.in';
         const password = process.env.ADMIN_PASSWORD || 'Noren@Admin2024';
         const hash = await bcrypt.hash(password, 10);
@@ -28,10 +80,10 @@ router.post('/bootstrap-admin', async (req, res) => {
             [email, hash]
         );
         const u = result.rows[0];
-        console.log(`✅ Bootstrap admin: ${u.email} id=${u.id}`);
-        res.json({ success: true, id: u.id, email: u.email, role: u.role });
+        console.log(`✅ Bootstrap complete: admin=${u.email} id=${u.id}`);
+        res.json({ success: true, id: u.id, email: u.email, role: u.role, tables: ['otp_codes', 'wa_instances', 'wa_message_logs'] });
     } catch (e) {
-        console.error('Bootstrap admin error:', e.message);
+        console.error('Bootstrap error:', e.message);
         res.status(500).json({ message: e.message });
     }
 });

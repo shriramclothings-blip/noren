@@ -421,6 +421,20 @@ const initDB = async () => {
       ALTER TABLE src_users ADD COLUMN IF NOT EXISTS user_code VARCHAR(10) UNIQUE;
       CREATE INDEX IF NOT EXISTS idx_src_users_user_code ON src_users(user_code);
 
+      -- OTP codes table (WhatsApp/SMS OTP for login, signup, password reset)
+      CREATE TABLE IF NOT EXISTS otp_codes (
+        id SERIAL PRIMARY KEY,
+        phone_number VARCHAR(20) NOT NULL,
+        otp_code VARCHAR(10) NOT NULL,
+        purpose VARCHAR(50) NOT NULL,
+        expires_at TIMESTAMP NOT NULL,
+        attempts INTEGER DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(phone_number, purpose)
+      );
+      CREATE INDEX IF NOT EXISTS idx_otp_phone_purpose ON otp_codes(phone_number, purpose);
+      CREATE INDEX IF NOT EXISTS idx_otp_expires ON otp_codes(expires_at);
+
       CREATE TABLE IF NOT EXISTS src_categories (
         id SERIAL PRIMARY KEY,
         name VARCHAR(100) UNIQUE NOT NULL,
