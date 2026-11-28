@@ -1,55 +1,64 @@
 /**
- * NOREN Invoice Generator
- * Matches the exact NOREN invoice template:
- * - Header: NOREN logo left, company info right
- * - INVOICE title + meta block
- * - BILL TO / SHIP TO side by side
- * - Items table with product image thumbnails
- * - Payment info left, totals right
- * - Footer: barcode + QR + assistance
- * - Feature strip + notes
+ * NOREN Invoice Generator  –  v3  (no-overlap, correct ₹ symbol)
+ *
+ * Layout rules:
+ *  - Every section starts at a fixed/calculated `y` and returns the new `y`
+ *  - ALL doc.text() calls use `{ lineBreak: false }` or explicit `width`
+ *    so PDFKit never auto-advances the internal cursor unexpectedly
+ *  - ₹ rendered as "Rs." because Helvetica (built-in) lacks the glyph;
+ *    this avoids the tofu-box symbol that looks broken in many PDF viewers
  */
 
 const PDFDocument = require('pdfkit');
-const QRCode     = require('qrcode');
-const bwipjs     = require('bwip-js');
-const crypto     = require('crypto');
-const https      = require('https');
-const http       = require('http');
-const { pool }   = require('../config/db');
+const QRCode      = require('qrcode');
+const bwipjs      = require('bwip-js');
+const crypto      = require('crypto');
+const https       = require('https');
+const http        = require('http');
+const { pool }    = require('../config/db');
 
-// ─── helpers ──────────────────────────────────────────────────────────────────
+// ─── constants ────────────────────────────────────────────────────────────────
+const W    = 595;   // A4 width  (pt)
+const H    = 842;   // A4 height (pt)
+const PAD  = 36;    // left / right margin
+const INN  = W - PAD * 2;  // 523 usable width
 
-const fmt = (n) =>
-  '₹' + Number(n || 0).toLocaleString('en-IN', {
+// ─── small helpers ────────────────────────────────────────────────────────────
+
+/** Format currency – uses "Rs." so built-in Helvetica renders correctly */
+const Rs = (n) => {
+  const v = Number(n || 0).toLocaleString('en-IN', {
     minimumFractionDigits: 2,
-    maximumFractionDigits: 2
+    maximumFractionDigits: 2,
   });
+  return 'Rs. ' + v;
+};
 
 const fmtDate = (d) =>
   new Date(d).toLocaleDateString('en-IN', {
-    day: '2-digit', month: 'short', year: 'numeric'
+    day: '2-digit', month: 'short', year: 'numeric',
   });
 
-const generateInvoiceToken = () => crypto.randomBytes(32).toString('base64url');
+const genToken = () => crypto.randomBytes(32).toString('base64url');
 
-// Fetch a remote image as a Buffer (best-effort, returns null on failure)
+/** Fetch remote image → Buffer, or null on any failure */
 function fetchImage(url) {
   return new Promise((resolve) => {
     if (!url) return resolve(null);
     try {
       const lib = url.startsWith('https') ? https : http;
-      lib.get(url, { timeout: 4000 }, (res) => {
+      const req = lib.get(url, { timeout: 5000 }, (res) => {
         const chunks = [];
-        res.on('data', c => chunks.push(c));
-        res.on('end',  () => resolve(Buffer.concat(chunks)));
-        res.on('error', () => resolve(null));
-      }).on('error', () => resolve(null));
+        res.on('data',  (c) => chunks.push(c));
+        res.on('end',   ()  => resolve(Buffer.concat(chunks)));
+        res.on('error', ()  => resolve(null));
+      });
+      req.on('error', () => resolve(null));
     } catch { resolve(null); }
   });
 }
 
-// ─── company defaults ─────────────────────────────────────────────────────────
+// ─── company settings ─────────────────────────────────────────────────────────
 const getCompanySettings = async () => {
   try {
     const r = await pool.query('SELECT * FROM src_company_settings LIMIT 1');
@@ -58,41 +67,66 @@ const getCompanySettings = async () => {
   return {
     company_name:    'NOREN Fashion',
     company_tagline: 'FASHION BEYOND TRENDS',
-    address:         'Dinesh Global Enterprises Pvt Ltd, Silver Square Link, Sravan Choukdi, Bharuch, Gujarat – 392001',
+    address:         'Silver Square Link, Sravan Choukdi, Bharuch, Gujarat - 392001',
     phone:           '+91 9104958505',
     email:           'support@norenfastion.shop',
     website:         'www.norenfastion.shop',
     invoice_footer:  'Thank you for shopping with us!',
-    gstin:           null,
-    pan:             null,
+    gstin: null, pan: null,
   };
 };
 
-// ─── QR + Barcode generators ──────────────────────────────────────────────────
+// ─── QR + barcode ─────────────────────────────────────────────────────────────
 async function makeQR(text) {
   return QRCode.toBuffer(text, {
-    errorCorrectionLevel: 'M',
-    type: 'png',
-    width: 110,
-    margin: 1,
+    errorCorrectionLevel: 'M', type: 'png', width: 100, margin: 1,
   });
 }
 
 async function makeBarcode(text) {
+  // keep only alphanumeric for code128
+  const safe = text.replace(/[^A-Z0-9]/gi, '').toUpperCase() || 'NOREN';
   return bwipjs.toBuffer({
-    bcid:        'code128',
-    text:        text,
-    scale:       2,
-    height:      14,
-    includetext: false,
-    backgroundcolor: 'ffffff',
+    bcid: 'code128', text: safe,
+    scale: 2, height: 12,
+    includetext: false, backgroundcolor: 'ffffff',
   });
+}
+
+// ─── drawing primitives ───────────────────────────────────────────────────────
+
+/** Horizontal rule */
+function hline(doc, y, x1 = PAD, x2 = W - PAD, lw = 0.5, color = '#CCCCCC') {
+  doc.save().strokeColor(color).lineWidth(lw)
+     .moveTo(x1, y).lineTo(x2, y).stroke().restore();
+}
+
+/** Filled rectangle */
+function fillRect(doc, x, y, w, h, color) {
+  doc.save().rect(x, y, w, h).fill(color).restore();
+}
+
+/**
+ * Draw a single line of text at absolute (x, y).
+ * Always sets lineBreak:false so PDFKit cursor never auto-advances.
+ */
+function put(doc, str, x, y, opts = {}) {
+  doc.text(String(str ?? ''), x, y, { lineBreak: false, ...opts });
+}
+
+/**
+ * Draw wrapped text at (x, y) with a fixed width.
+ * Returns the y after the text block.
+ */
+function putWrapped(doc, str, x, y, width, extraOpts = {}) {
+  doc.text(String(str ?? ''), x, y, { width, lineBreak: true, ...extraOpts });
+  return doc.y;
 }
 
 // ─── MAIN PDF ──────────────────────────────────────────────────────────────────
 const generateInvoicePDF = async (orderId) => {
 
-  // 1. Load order
+  // ── 1. load order ────────────────────────────────────────────────────────
   const oRes = await pool.query(`
     SELECT o.*,
       (SELECT json_agg(json_build_object(
@@ -105,7 +139,7 @@ const generateInvoicePDF = async (orderId) => {
        FROM src_order_items oi WHERE oi.order_id = o.id) AS items,
       u.name  AS user_name,
       u.email AS user_email,
-      u.phone AS user_mobile
+      u.phone AS user_phone
     FROM src_orders o
     LEFT JOIN src_users u ON u.id = o.user_id
     WHERE o.id = $1
@@ -114,473 +148,453 @@ const generateInvoicePDF = async (orderId) => {
   if (!oRes.rows.length) throw new Error('Order not found');
   const order = oRes.rows[0];
   const items = order.items || [];
-
   if (!order.invoice_number) throw new Error('Invoice number not generated');
 
-  // 2. Ensure token
+  // ── 2. ensure token ──────────────────────────────────────────────────────
   let token = order.invoice_token;
   if (!token) {
-    token = generateInvoiceToken();
-    const baseUrl = process.env.SITE_URL || 'https://www.norenfastion.shop';
+    token = genToken();
+    const bu = process.env.SITE_URL || 'https://www.norenfastion.shop';
     await pool.query(
       'UPDATE src_orders SET invoice_token=$1, invoice_qr_data=$2 WHERE id=$3',
-      [token, `${baseUrl}/invoice/${token}`, orderId]
+      [token, `${bu}/invoice/${token}`, orderId]
     );
   }
 
-  // 3. Company
-  const co = await getCompanySettings();
-
-  // 4. QR + barcode (pre-generate so we know sizes)
+  // ── 3. company + assets ──────────────────────────────────────────────────
+  const co      = await getCompanySettings();
   const baseUrl  = process.env.SITE_URL || 'https://www.norenfastion.shop';
   const trackUrl = `${baseUrl}/order-track/${token}`;
 
   const [qrBuf, barBuf] = await Promise.all([
-    makeQR(trackUrl),
-    makeBarcode(order.invoice_number.replace(/[^A-Z0-9]/g, '')),
+    makeQR(trackUrl).catch(() => null),
+    makeBarcode(order.invoice_number).catch(() => null),
   ]);
 
-  // 5. Payment status
+  // ── 4. computed values ───────────────────────────────────────────────────
   const isPaid     = order.payment_status === 'paid';
-  const isCOD      = order.payment_method?.toLowerCase() === 'cod';
-  const statusText = isPaid ? 'Paid' : (isCOD ? 'Cash On Delivery' : 'Pending');
-  const payMethod  = isCOD ? 'COD' :
-                     (order.payment_method || 'Online').toUpperCase();
+  const isCOD      = (order.payment_method || '').toLowerCase() === 'cod';
+  const statusText = isPaid ? 'Paid'
+                   : isCOD  ? 'Cash On Delivery'
+                   :           'Pending';
+  const payMethod  = isCOD ? 'COD'
+                   : (order.payment_method || 'Online').toUpperCase();
 
-  // 6. Totals
-  const subtotal  = Number(order.subtotal  || 0);
-  const discount  = Number(order.discount_amount || 0);
-  const shipping  = Number(order.delivery_charge || 0);
-  const total     = Number(order.total || 0);
-  // GST back-calculated as 18 % of (total - shipping)
-  const taxableAmt = total - shipping;
-  const gst        = Number(( taxableAmt * 0.18 / 1.18 ).toFixed(2));
+  const subtotal = Number(order.subtotal        || 0);
+  const discount = Number(order.discount_amount  || 0);
+  const shipping = Number(order.delivery_charge  || 0);
+  const total    = Number(order.total            || 0);
+  const taxable  = total - shipping;
+  const gst      = +(taxable * 0.18 / 1.18).toFixed(2);
 
-  // ─── Page setup ────────────────────────────────────────────────────────────
+  const customerName  = order.full_name   || order.user_name  || 'Customer';
+  const customerPhone = order.mobile      || order.user_phone  || '';
+  const customerAddr  = [
+    order.address,
+    order.landmark || null,
+    order.city,
+    order.state
+      ? `${order.state} - ${order.pincode}`
+      : order.pincode,
+  ].filter(Boolean).join(', ');
+
+  // ── 5. create document ───────────────────────────────────────────────────
   const doc = new PDFDocument({
-    size:    'A4',           // 595 × 842 pt
+    size: 'A4',
     margins: { top: 0, bottom: 0, left: 0, right: 0 },
     info: {
       Title:   `Invoice ${order.invoice_number}`,
-      Author:  co.company_name,
+      Author:  co.company_name || 'NOREN Fashion',
       Subject: `Order ${order.order_id}`,
     },
   });
 
-  const W = 595;
-  const PAD = 36;          // outer left/right padding
-  const INNER = W - PAD*2; // 523 pt usable width
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Helpers
-  // ───────────────────────────────────────────────────────────────────────────
-  const line = (y, x1 = PAD, x2 = W - PAD, w = 0.5, color = '#CCCCCC') => {
-    doc.save().strokeColor(color).lineWidth(w).moveTo(x1, y).lineTo(x2, y).stroke().restore();
-  };
-
-  const rect = (x, y, w, h, fill) => {
-    doc.save().rect(x, y, w, h).fill(fill).restore();
-  };
-
-  const text = (str, x, y, opts = {}) => {
-    doc.text(str, x, y, opts);
-  };
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // SECTION 1 – HEADER  (y 28 → 95)
-  // ───────────────────────────────────────────────────────────────────────────
+  // ══════════════════════════════════════════════════════════════════════════
+  // SECTION 1 – HEADER
+  // Fixed height: 100 pt
+  // ══════════════════════════════════════════════════════════════════════════
   let y = 28;
 
-  // NOREN wordmark
-  doc.font('Helvetica-Bold').fontSize(32).fillColor('#000000');
-  text('NOREN', PAD, y);
+  // Brand name
+  doc.font('Helvetica-Bold').fontSize(30).fillColor('#000000');
+  put(doc, 'NOREN', PAD, y);
 
-  // tagline
-  doc.font('Helvetica').fontSize(7.5).fillColor('#555555');
-  const tagline = (co.company_tagline || 'FASHION BEYOND TRENDS').toUpperCase();
-  // letter-spaced tagline using character-by-character
-  let tx = PAD;
-  const typos = y + 42;
+  // Tagline – letter-spaced manually to avoid cursor drift
+  doc.font('Helvetica').fontSize(7).fillColor('#555555');
+  const tagline = ((co.company_tagline || 'FASHION BEYOND TRENDS')).toUpperCase();
+  let tx = PAD + 2;
+  const tagY = y + 38;
   for (const ch of tagline) {
-    doc.text(ch, tx, typos, { lineBreak: false });
-    tx += (ch === ' ' ? 5 : doc.widthOfString(ch) + 1.5);
+    put(doc, ch, tx, tagY);
+    tx += (ch === ' ' ? 5 : doc.widthOfString(ch) + 1.8);
   }
 
   // Vertical separator
-  const sepX = PAD + 185;
-  doc.save().strokeColor('#CCCCCC').lineWidth(0.8)
-     .moveTo(sepX, y).lineTo(sepX, y + 72).stroke().restore();
+  const sepX = PAD + 175;
+  doc.save().strokeColor('#BBBBBB').lineWidth(0.8)
+     .moveTo(sepX, y - 2).lineTo(sepX, y + 68).stroke().restore();
 
-  // Company info block (right side of header)
-  const infoX = sepX + 18;
-  let iy = y + 2;
+  // Company info
+  const inX = sepX + 16;
+  let   iy  = y;
 
-  doc.font('Helvetica-Bold').fontSize(9).fillColor('#000000');
-  text('Dinesh Global Enterprises Pvt Ltd', infoX, iy, { width: W - PAD - infoX });
+  doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#000000');
+  put(doc, 'Dinesh Global Enterprises Pvt Ltd', inX, iy);
 
-  iy += 15;
-  const iconSize = 8;
-
-  // Address
-  doc.font('Helvetica').fontSize(7.8).fillColor('#333333');
-  doc.circle(infoX + iconSize/2, iy + 4, 2.5).fill('#000000');  // pin icon placeholder
-  text(
-    co.address || 'Silver Square Link, Sravan Choukdi, Bharuch, Gujarat – 392001',
-    infoX + iconSize + 4, iy,
-    { width: W - PAD - infoX - iconSize - 4, lineGap: 1 }
-  );
+  iy += 14;
+  doc.font('Helvetica').fontSize(7.5).fillColor('#444444');
+  // address (may wrap – but we contain it in a width so it won't overflow right)
+  const addrStr = co.address || 'Silver Square Link, Sravan Choukdi, Bharuch, Gujarat - 392001';
+  putWrapped(doc, '@ ' + addrStr, inX, iy, W - PAD - inX - 4);
 
   iy += 24;
-  doc.rect(infoX, iy + 2, 8, 6).fill('#000000'); // email icon placeholder
-  doc.font('Helvetica').fontSize(7.8).fillColor('#333333');
-  text(co.email || 'support@norenfastion.shop', infoX + 12, iy, {});
-
+  put(doc, '= ' + (co.email   || 'support@norenfastion.shop'), inX, iy);
   iy += 13;
-  doc.circle(infoX + 4, iy + 4, 4).stroke('#000000'); // globe icon placeholder
-  text(co.website || 'www.norenfastion.shop', infoX + 12, iy, {});
+  put(doc, 'O ' + (co.website || 'www.norenfastion.shop'),    inX, iy);
 
   // Header bottom rule
   y = 102;
-  line(y, PAD, W - PAD, 1, '#000000');
+  hline(doc, y, PAD, W - PAD, 1, '#000000');
 
-  // ───────────────────────────────────────────────────────────────────────────
-  // SECTION 2 – INVOICE TITLE + META  (y 110 → 170)
-  // ───────────────────────────────────────────────────────────────────────────
-  y = 112;
+  // ══════════════════════════════════════════════════════════════════════════
+  // SECTION 2 – INVOICE TITLE + META
+  // Fixed height: 76 pt
+  // ══════════════════════════════════════════════════════════════════════════
+  y += 10;
 
-  // "INVOICE" large
-  doc.font('Helvetica-Bold').fontSize(26).fillColor('#000000');
-  text('INVOICE', PAD, y);
+  doc.font('Helvetica-Bold').fontSize(24).fillColor('#000000');
+  put(doc, 'INVOICE', PAD, y);
 
-  // subtitle
-  doc.font('Helvetica').fontSize(8).fillColor('#555555');
-  text('Thank you for shopping with NOREN', PAD, y + 34);
+  doc.font('Helvetica').fontSize(8).fillColor('#777777');
+  put(doc, 'Thank you for shopping with NOREN', PAD, y + 32);
 
-  // Meta block (right side)
-  const metaX     = PAD + 300;
-  const metaLabelW = 100;
-  const metaColX   = metaX + metaLabelW + 10;
-  let   my         = y;
+  // Meta table (right column)
+  const mLX  = PAD + 290;   // label column x
+  const mCX  = mLX + 108;   // colon x
+  const mVX  = mCX + 10;    // value x
+  let   my   = y;
 
-  const metaRow = (label, value, highlight = false) => {
-    doc.font('Helvetica').fontSize(8).fillColor('#555555');
-    text(label, metaX, my, { width: metaLabelW });
+  const metaRow = (label, value, pill = false) => {
+    doc.font('Helvetica').fontSize(7.8).fillColor('#666666');
+    put(doc, label, mLX, my, { width: 106 });
+    put(doc, ':', mCX, my);
 
-    doc.font('Helvetica').fontSize(8).fillColor('#000000');
-    text(':', metaX + metaLabelW, my, { width: 10 });
-
-    if (highlight) {
-      // Pill background for status
-      const valW = doc.widthOfString(value) + 14;
-      const pillX = metaColX;
-      const pillColor = isPaid ? '#E8F5E9' : '#FFF3E0';
-      const textColor = isPaid ? '#2E7D32' : '#E65100';
-      doc.save().roundedRect(pillX, my - 1, valW, 13, 3).fill(pillColor).restore();
-      doc.font('Helvetica-Bold').fontSize(7.5).fillColor(textColor);
-      text(value, pillX + 7, my + 1, {});
+    if (pill) {
+      const pillColor  = isPaid ? '#E8F5E9' : '#FFF3E0';
+      const pillTxtCol = isPaid ? '#2E7D32' : '#E65100';
+      const pillW      = doc.widthOfString(value) + 16;
+      fillRect(doc, mVX, my - 1, pillW, 12, pillColor);
+      doc.font('Helvetica-Bold').fontSize(7.5).fillColor(pillTxtCol);
+      put(doc, value, mVX + 6, my + 1);
     } else {
-      doc.font('Helvetica').fontSize(8).fillColor('#000000');
-      text(value, metaColX, my, {});
+      doc.font('Helvetica').fontSize(7.8).fillColor('#000000');
+      put(doc, value, mVX, my);
     }
     my += 14;
   };
 
-  metaRow('Invoice No.', `#${order.invoice_number}`);
-  metaRow('Order ID',    `#${order.order_id}`);
-  metaRow('Invoice Date', fmtDate(order.created_at));
-  metaRow('Payment Method', payMethod);
-  metaRow('Status', statusText, true);
+  metaRow('Invoice No.',     '#' + order.invoice_number);
+  metaRow('Order ID',        '#' + order.order_id);
+  metaRow('Invoice Date',    fmtDate(order.created_at));
+  metaRow('Payment Method',  payMethod);
+  metaRow('Status',          statusText, true);
 
-  // Rule after title section
-  y = 180;
-  line(y, PAD, W - PAD, 1, '#000000');
+  y = 185;
+  hline(doc, y, PAD, W - PAD, 1, '#000000');
 
-  // ───────────────────────────────────────────────────────────────────────────
-  // SECTION 3 – BILL TO / SHIP TO  (y 188 → ~258)
-  // ───────────────────────────────────────────────────────────────────────────
-  y = 188;
-  const colMid = PAD + INNER / 2;
+  // ══════════════════════════════════════════════════════════════════════════
+  // SECTION 3 – BILL TO / SHIP TO
+  // ══════════════════════════════════════════════════════════════════════════
+  y += 10;
+  const colMid = PAD + INN / 2;
+  const halfW  = INN / 2 - 20;
 
-  const addressBlock = (label, name, phone, addr, bx, by) => {
-    doc.font('Helvetica-Bold').fontSize(7).fillColor('#888888');
-    text(label, bx, by);
+  /**
+   * Draw an address block. Returns the bottom y of this block.
+   * No side-effects on the shared `y` variable.
+   */
+  const drawAddr = (label, name, phone, addr, bx, startY) => {
+    let ay = startY;
 
-    by += 13;
-    doc.font('Helvetica-Bold').fontSize(10).fillColor('#000000');
-    text(name || '', bx, by, { width: INNER/2 - 20 });
+    doc.font('Helvetica-Bold').fontSize(6.5).fillColor('#888888');
+    put(doc, label, bx, ay);
+    ay += 12;
 
-    by += 16;
-    // Phone icon (simple circle)
-    doc.save().circle(bx + 4, by + 5, 3.5).stroke('#000000').restore();
-    doc.font('Helvetica').fontSize(8).fillColor('#333333');
-    text(phone || '', bx + 12, by, { width: INNER/2 - 20 });
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#000000');
+    put(doc, name, bx, ay, { width: halfW });
+    ay += 14;
 
-    by += 13;
-    // Location icon
-    doc.save().circle(bx + 4, by + 5, 3.5).fill('#000000').restore();
-    doc.font('Helvetica').fontSize(8).fillColor('#333333');
-    text(addr || '', bx + 12, by, { width: INNER/2 - 20, lineGap: 1.5 });
+    doc.font('Helvetica').fontSize(7.8).fillColor('#333333');
+    put(doc, '( ' + phone + ' )', bx, ay, { width: halfW });
+    ay += 13;
 
-    return by + 36;
+    // address wraps
+    const addrEndY = putWrapped(doc, addr, bx, ay, halfW, { lineGap: 1.5 });
+    return addrEndY + 6;
   };
 
-  const customerName  = order.full_name || order.user_name || 'Customer';
-  const customerPhone = order.mobile    || order.user_mobile || '';
-  const customerAddr  = [
-    order.address,
-    order.landmark ? order.landmark + ',' : null,
-    order.city,
-    order.state ? order.state + ' – ' + order.pincode : order.pincode,
-  ].filter(Boolean).join(', ');
+  const leftEnd  = drawAddr('BILL TO', customerName, customerPhone, customerAddr, PAD,          y);
+  const rightEnd = drawAddr('SHIP TO', customerName, customerPhone, customerAddr, colMid + 14,  y);
 
-  // Vertical separator between BILL TO and SHIP TO
-  const btEnd = addressBlock('BILL TO', customerName, customerPhone, customerAddr, PAD, y);
-  doc.save().strokeColor('#CCCCCC').lineWidth(0.8)
-     .moveTo(colMid, y).lineTo(colMid, btEnd + 4).stroke().restore();
-  addressBlock('SHIP TO', customerName, customerPhone, customerAddr, colMid + 16, y);
+  // vertical divider
+  const addrBottom = Math.max(leftEnd, rightEnd);
+  doc.save().strokeColor('#CCCCCC').lineWidth(0.7)
+     .moveTo(colMid, y - 4).lineTo(colMid, addrBottom).stroke().restore();
 
-  // Rule after address section
-  y = Math.max(btEnd + 10, 262);
-  line(y, PAD, W - PAD, 1, '#000000');
+  y = addrBottom + 6;
+  hline(doc, y, PAD, W - PAD, 1, '#000000');
 
-  // ───────────────────────────────────────────────────────────────────────────
+  // ══════════════════════════════════════════════════════════════════════════
   // SECTION 4 – ITEMS TABLE
-  // ───────────────────────────────────────────────────────────────────────────
+  // ══════════════════════════════════════════════════════════════════════════
   y += 2;
 
-  // Column definitions
-  const col = {
-    num:   { x: PAD,          w: 22  },
-    img:   { x: PAD + 22,     w: 50  },
-    desc:  { x: PAD + 72,     w: 220 },
-    qty:   { x: PAD + 292,    w: 60  },
-    price: { x: PAD + 352,    w: 80  },
-    total: { x: PAD + 432,    w: W - PAD - PAD - 432 },
+  // Column x positions & widths
+  const C = {
+    num:   { x: PAD,          w: 24  },
+    img:   { x: PAD + 24,     w: 50  },
+    desc:  { x: PAD + 74,     w: 215 },
+    qty:   { x: PAD + 289,    w: 55  },
+    price: { x: PAD + 344,    w: 90  },
+    total: { x: PAD + 434,    w: INN - 434 + PAD },
   };
+  // C.total.w = W - PAD - C.total.x  = 595 - 36 - 470 = 89 — fits fine
 
   // Header row
-  const TH = y;
-  const ROW_H = 22;
-  rect(PAD, TH, INNER, ROW_H, '#000000');
+  const TH_H = 24;
+  fillRect(doc, PAD, y, INN, TH_H, '#000000');
+  const thY = y + 8;
 
-  const thStyle = () => { doc.font('Helvetica-Bold').fontSize(8).fillColor('#FFFFFF'); };
-  const thY = TH + 7;
+  doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#FFFFFF');
+  put(doc, '#',               C.num.x   + 6,  thY);
+  put(doc, 'Product Details', C.desc.x,        thY);
+  put(doc, 'Qty',             C.qty.x   + 16,  thY);
+  put(doc, 'Unit Price',      C.price.x + 4,   thY);
+  put(doc, 'Total',           C.total.x + 4,   thY);
 
-  thStyle(); text('#',              col.num.x + 4,   thY);
-  thStyle(); text('Product Details', col.desc.x,      thY);
-  thStyle(); text('Qty',             col.qty.x + 15,  thY);
-  thStyle(); text('Unit Price',      col.price.x,     thY);
-  thStyle(); text('Total',           col.total.x,     thY);
-
-  y = TH + ROW_H;
+  y += TH_H;
 
   // Item rows
   for (let i = 0; i < items.length; i++) {
-    const item    = items[i];
-    const rowH    = 56;
-    const isEven  = i % 2 === 1;
-    const rowBg   = isEven ? '#F9F9F9' : '#FFFFFF';
+    const item  = items[i];
+    const ROW_H = 58;
+    const bg    = i % 2 === 0 ? '#FFFFFF' : '#F8F8F8';
 
-    rect(PAD, y, INNER, rowH, rowBg);
-    line(y + rowH, PAD, W - PAD, 0.4, '#E0E0E0');
+    fillRect(doc, PAD, y, INN, ROW_H, bg);
+    hline(doc, y + ROW_H, PAD, W - PAD, 0.4, '#E0E0E0');
 
-    const cy = y + rowH / 2;
-    const textTopY = y + 10;
+    const midY   = y + ROW_H / 2 - 5;
+    const textY  = y + 11;
+    const imgY   = y + 5;
 
-    // Row number
-    doc.font('Helvetica').fontSize(8).fillColor('#000000');
-    text(`${i + 1}`, col.num.x + 7, cy - 5);
+    // # column
+    doc.font('Helvetica').fontSize(8).fillColor('#555555');
+    put(doc, String(i + 1), C.num.x + 7, midY);
 
-    // Product image (best-effort)
+    // product image
     const imgBuf = await fetchImage(item.image_url);
     if (imgBuf) {
       try {
-        doc.image(imgBuf, col.img.x + 2, y + 4, { width: 44, height: 48, fit: [44, 48] });
+        doc.image(imgBuf, C.img.x + 2, imgY, { width: 46, height: 48, fit: [46, 48] });
       } catch { /* skip bad image */ }
     }
 
-    // Product name + size/colour
-    doc.font('Helvetica-Bold').fontSize(9).fillColor('#000000');
-    text(item.title || 'Product', col.desc.x, textTopY, { width: col.desc.w });
-
-    doc.font('Helvetica').fontSize(7.5).fillColor('#666666');
-    const detail = [
-      item.size  ? `Size: ${item.size}`  : null,
-      item.color ? `Colour: ${item.color}` : null,
-    ].filter(Boolean).join('  |  ');
-    if (detail) text(detail, col.desc.x, textTopY + 14, { width: col.desc.w });
-
-    // Qty
-    doc.font('Helvetica').fontSize(8.5).fillColor('#000000');
-    text(`${item.quantity}`, col.qty.x + 20, cy - 5);
-
-    // Unit price
-    text(fmt(item.price), col.price.x, cy - 5);
-
-    // Line total
+    // product name (may be long – wrap inside desc column)
     doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#000000');
-    text(fmt(item.price * item.quantity), col.total.x, cy - 5);
+    putWrapped(doc, item.title || 'Product', C.desc.x, textY, C.desc.w - 4);
 
-    y += rowH;
+    // size / colour detail
+    const detail = [
+      item.size  ? 'Size: ' + item.size   : null,
+      item.color ? 'Colour: ' + item.color : null,
+    ].filter(Boolean).join('  |  ');
+    if (detail) {
+      doc.font('Helvetica').fontSize(7).fillColor('#888888');
+      put(doc, detail, C.desc.x, textY + 16, { width: C.desc.w - 4 });
+    }
+
+    // qty
+    doc.font('Helvetica').fontSize(8.5).fillColor('#000000');
+    put(doc, String(item.quantity), C.qty.x + 20, midY);
+
+    // unit price
+    put(doc, Rs(item.price), C.price.x + 4, midY);
+
+    // row total
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#000000');
+    put(doc, Rs(item.price * item.quantity), C.total.x + 4, midY);
+
+    y += ROW_H;
   }
 
-  // Bottom rule after items
-  line(y, PAD, W - PAD, 1, '#000000');
+  hline(doc, y, PAD, W - PAD, 1, '#000000');
 
-  // ───────────────────────────────────────────────────────────────────────────
-  // SECTION 5 – PAYMENT INFO (left) + TOTALS (right)
-  // ───────────────────────────────────────────────────────────────────────────
-  y += 12;
-  const payX   = PAD;
-  const totX   = PAD + 290;
-  const totW   = INNER - 290;
-  let   py     = y;
-  let   ty     = y;
+  // ══════════════════════════════════════════════════════════════════════════
+  // SECTION 5 – PAYMENT INFO (left)  +  TOTALS (right)
+  // ══════════════════════════════════════════════════════════════════════════
+  y += 14;
 
-  // Payment Info
+  // Left: payment info
+  const piX  = PAD;
+  const piLW = 100;   // label width
+  let   py   = y;
+
   doc.font('Helvetica-Bold').fontSize(9).fillColor('#000000');
-  text('Payment Information', payX, py);
+  put(doc, 'Payment Information', piX, py);
   py += 16;
 
-  const piRow = (label, val) => {
-    doc.font('Helvetica').fontSize(8).fillColor('#555555');
-    text(label, payX, py, { width: 100 });
+  const piRow = (label, value) => {
+    doc.font('Helvetica').fontSize(7.8).fillColor('#666666');
+    put(doc, label,  piX,          py, { width: piLW });
+    put(doc, ':',    piX + piLW,   py);
     doc.fillColor('#000000');
-    text(':', payX + 100, py, { width: 10 });
-    text(val || '—', payX + 115, py, { width: 150 });
+    put(doc, value || '-', piX + piLW + 10, py, { width: 150 });
     py += 13;
   };
 
   piRow('Payment Method',  payMethod);
-  if (order.paytm_txn_id)
-    piRow('Transaction ID', order.paytm_txn_id);
+  if (order.paytm_txn_id) piRow('Transaction ID', order.paytm_txn_id);
   piRow('Payment Status',  statusText);
 
-  // Totals block
-  const totRow = (label, val, bold = false, big = false) => {
-    if (big) {
-      rect(totX, ty, totW, 22, '#000000');
-      doc.font('Helvetica-Bold').fontSize(10).fillColor('#FFFFFF');
-      text(label, totX + 10, ty + 6, { width: totW / 2 });
-      text(val,   totX + totW / 2, ty + 6, { width: totW / 2 - 10, align: 'right' });
-      ty += 22;
+  // Right: totals table
+  const totX  = PAD + 288;
+  const totW  = INN - 288;
+  const tLW   = totW * 0.55;   // label portion width
+  let   ty    = y;
+
+  const totRow = (label, value, grand = false) => {
+    if (grand) {
+      fillRect(doc, totX, ty, totW, 24, '#000000');
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#FFFFFF');
+      put(doc, label, totX + 10,       ty + 7, { width: tLW - 10 });
+      put(doc, value, totX + tLW,      ty + 7, { width: totW - tLW - 8, align: 'right' });
+      ty += 24;
     } else {
-      line(ty, totX, totX + totW, 0.4, '#E0E0E0');
-      doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(8.5)
-         .fillColor(bold ? '#000000' : '#333333');
-      text(label, totX + 10,            ty + 5, { width: totW / 2 - 10 });
-      text(val,   totX + totW / 2,      ty + 5, { width: totW / 2 - 10, align: 'right' });
+      hline(doc, ty, totX, totX + totW, 0.4, '#E0E0E0');
+      doc.font('Helvetica').fontSize(8).fillColor('#444444');
+      put(doc, label, totX + 10,  ty + 6, { width: tLW - 10 });
+      put(doc, value, totX + tLW, ty + 6, { width: totW - tLW - 8, align: 'right' });
       ty += 20;
     }
   };
 
-  totRow('Subtotal',         fmt(subtotal));
+  totRow('Subtotal',         Rs(subtotal));
   if (discount > 0)
-    totRow('Discount',       `- ${fmt(discount)}`);
-  totRow('Shipping Charges', shipping === 0 ? '₹0' : fmt(shipping));
-  totRow(`GST (18%)`,        fmt(gst));
-  totRow('Grand Total',      fmt(total), false, true);
+    totRow('Discount',       '- ' + Rs(discount));
+  totRow('Shipping Charges', shipping === 0 ? 'FREE' : Rs(shipping));
+  totRow('GST (18%)',        Rs(gst));
+  totRow('Grand Total',      Rs(total), true);
 
-  y = Math.max(py, ty) + 18;
-  line(y, PAD, W - PAD, 1, '#000000');
+  // advance y past both columns
+  y = Math.max(py, ty) + 16;
+  hline(doc, y, PAD, W - PAD, 1, '#000000');
 
-  // ───────────────────────────────────────────────────────────────────────────
-  // SECTION 6 – BARCODE + QR + ASSISTANCE
-  // ───────────────────────────────────────────────────────────────────────────
+  // ══════════════════════════════════════════════════════════════════════════
+  // SECTION 6 – BARCODE  |  QR + caption  |  Assistance
+  // Three equal-ish zones; nothing overlaps
+  // ══════════════════════════════════════════════════════════════════════════
   y += 14;
 
-  const barX   = PAD;
-  const barW   = 160;
-  const barH   = 48;
-  const qrX    = barX + barW + 30;
-  const qrSize = 72;
-  const assX   = qrX + qrSize + 28;
+  const zoneW  = INN / 3;        // ~174 pt each
+  const zone1X = PAD;            // barcode zone
+  const zone2X = PAD + zoneW;    // QR zone
+  const zone3X = PAD + zoneW * 2;// assistance zone
 
-  // Barcode
+  const footerH = 70;            // height reserved for this section
+
+  // --- Zone 1: Barcode ---
   if (barBuf) {
     try {
-      doc.image(barBuf, barX, y, { width: barW, height: barH });
+      const bW = 150, bH = 44;
+      doc.image(barBuf, zone1X, y, { width: bW, height: bH });
+      doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#000000');
+      put(doc, order.invoice_number, zone1X + (bW - doc.widthOfString(order.invoice_number)) / 2, y + bH + 4);
     } catch { /* skip */ }
   }
-  doc.font('Helvetica-Bold').fontSize(8).fillColor('#000000');
-  text(order.invoice_number, barX + barW / 2 - 25, y + barH + 4);
 
-  // QR code
+  // --- Zone 2: QR + text ---
+  const qrSz = 60;
   if (qrBuf) {
     try {
-      doc.image(qrBuf, qrX, y, { width: qrSize, height: qrSize });
+      doc.image(qrBuf, zone2X, y, { width: qrSz, height: qrSz });
     } catch { /* skip */ }
   }
+  const qrTxtX = zone2X + qrSz + 8;
   doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#000000');
-  text('Scan QR Code to', qrX + qrSize + 8, y + 10);
-  text('Track Your Order', qrX + qrSize + 8, y + 20);
+  put(doc, 'Scan QR Code to',   qrTxtX, y + 8);
+  put(doc, 'Track Your Order',  qrTxtX, y + 19);
   doc.font('Helvetica').fontSize(7).fillColor('#555555');
-  text(co.website + '/track', qrX + qrSize + 8, y + 32, { width: 90 });
+  put(doc, (co.website || 'www.norenfastion.shop') + '/track', qrTxtX, y + 32, { width: 80 });
 
-  // Assistance
+  // --- Zone 3: Assistance ---
   doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#000000');
-  text('For Any Assistance',  assX, y + 10, { width: 120 });
+  put(doc, 'For Any Assistance', zone3X, y + 8, { width: zoneW - 10 });
   doc.font('Helvetica').fontSize(7.5).fillColor('#333333');
-  text(co.phone   || '+91 9104958505', assX, y + 22, { width: 120 });
-  text(co.email   || 'support@norenfastion.shop', assX, y + 34, { width: 120 });
+  put(doc, co.phone || '+91 9104958505',            zone3X, y + 21, { width: zoneW - 10 });
+  put(doc, co.email || 'support@norenfastion.shop', zone3X, y + 33, { width: zoneW - 10 });
 
-  y += qrSize + 18;
-  line(y, PAD, W - PAD, 1, '#000000');
+  y += footerH;
+  hline(doc, y, PAD, W - PAD, 1, '#000000');
 
-  // ───────────────────────────────────────────────────────────────────────────
+  // ══════════════════════════════════════════════════════════════════════════
   // SECTION 7 – FEATURE STRIP
-  // ───────────────────────────────────────────────────────────────────────────
+  // ══════════════════════════════════════════════════════════════════════════
   y += 10;
+
   const features = [
-    '✓  Secure Payments',
-    '⚡  Fast Delivery',
-    '↩  Easy Returns',
-    '✆  Dedicated Support',
+    ['[S]', 'Secure Payments'],
+    ['[D]', 'Fast Delivery'],
+    ['[R]', 'Easy Returns'],
+    ['[H]', 'Dedicated Support'],
   ];
-  const featureW = INNER / features.length;
-  features.forEach((f, idx) => {
-    doc.font('Helvetica').fontSize(7.5).fillColor('#333333');
-    text(f, PAD + idx * featureW, y, { width: featureW, align: 'center' });
+  const fW = INN / features.length;
+  features.forEach(([icon, label], idx) => {
+    const fx = PAD + idx * fW + fW / 2;
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#333333');
+    put(doc, icon + '  ' + label, fx - 40, y, { width: 80, align: 'center' });
   });
 
-  y += 20;
-  line(y, PAD, W - PAD, 0.5, '#CCCCCC');
+  y += 18;
+  hline(doc, y, PAD, W - PAD, 0.5, '#CCCCCC');
 
-  // ───────────────────────────────────────────────────────────────────────────
-  // SECTION 8 – NOTES + CLOSING LINE
-  // ───────────────────────────────────────────────────────────────────────────
+  // ══════════════════════════════════════════════════════════════════════════
+  // SECTION 8 – NOTES  +  CLOSING TAGLINE
+  // ══════════════════════════════════════════════════════════════════════════
   y += 10;
 
-  doc.font('Helvetica-Bold').fontSize(8).fillColor('#000000');
-  text('Note:', PAD, y);
-  y += 12;
-
-  const notes = [
+  const noteLines = [
     'This invoice is computer generated and does not require a signature.',
-    'For any queries, please contact us at ' + (co.email || 'support@norenfastion.shop'),
+    'For queries, contact us at ' + (co.email || 'support@norenfastion.shop'),
     'Returns & Exchanges are not applicable on customised products.',
   ];
-  doc.font('Helvetica').fontSize(7.5).fillColor('#444444');
-  notes.forEach(n => {
-    text('•  ' + n, PAD + 8, y, { width: INNER / 2 });
-    y += 12;
+
+  doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#000000');
+  put(doc, 'Note:', PAD, y);
+  y += 12;
+
+  doc.font('Helvetica').fontSize(7.2).fillColor('#444444');
+  noteLines.forEach((n) => {
+    put(doc, '•  ' + n, PAD + 8, y, { width: INN * 0.58 });
+    y += 11;
   });
 
-  // Closing tagline (bottom right)
-  const closeY = y - notes.length * 12 + 4;
-  doc.font('Helvetica-Bold').fontSize(10).fillColor('#000000');
-  text('STAY STYLISH. STAY UNIQUE.', W / 2, closeY, { width: W / 2 - PAD, align: 'right' });
-  doc.font('Helvetica').fontSize(8).fillColor('#555555');
-  text('— TEAM NOREN —', W / 2, closeY + 14, { width: W / 2 - PAD, align: 'right' });
+  // Closing tagline – drawn to the right, vertically centred in the notes area
+  const closeBlockY = y - noteLines.length * 11 - 5;
+  const closeX      = PAD + INN * 0.60;
+  const closeW      = INN * 0.40;
 
-  // Final bottom rule
-  const finalY = y + 8;
-  line(finalY, PAD, W - PAD, 1, '#000000');
+  doc.font('Helvetica-Bold').fontSize(10).fillColor('#000000');
+  put(doc, 'STAY STYLISH. STAY UNIQUE.', closeX, closeBlockY + 4, { width: closeW, align: 'right' });
+  doc.font('Helvetica').fontSize(8).fillColor('#666666');
+  put(doc, '- TEAM NOREN -', closeX, closeBlockY + 18, { width: closeW, align: 'right' });
+
+  // Final rule
+  hline(doc, y + 6, PAD, W - PAD, 1, '#000000');
 
   return { doc, invoiceNumber: order.invoice_number };
 };
 
-// ─── Fetch by token ─────────────────────────────────────────────────────────
+// ─── Fetch by token / number (unchanged) ──────────────────────────────────────
 const getInvoiceByToken = async (token) => {
   const r = await pool.query(
     `SELECT o.*,
