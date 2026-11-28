@@ -180,7 +180,7 @@ const placeOrder = async (req, res) => {
        RETURNING *`,
       [orderId, req.user.id, subtotal, discount_amount, total, coupon_code || null,
        !!free_delivery_applied, Number(delivery_charge) || 0,
-       payment_method, payment_method === 'cod' ? 'pending' : 'pending',
+       payment_method, payment_method === 'cod' ? 'paid' : 'pending',
        full_name, mobile, email, address, city, state, pincode, landmark || null, notes || null,
        payment_method === 'cod' ? 'confirmed' : 'pending']
     );
