@@ -53,12 +53,13 @@ export const ERP_NAV_GROUPS = [
     items: [
       { key: 'homepage', label: 'Homepage', icon: 'Layout', componentKey: 'homepage', roles: ['admin', 'super_admin'], description: 'Current storefront layout, banners, and content controls.' },
       { key: 'orders', label: 'Orders', icon: 'ShoppingCart', componentKey: 'orders', roles: ['admin', 'super_admin', 'store_admin', 'store_manager'], description: 'All customer orders with full address, payment and item details.' },
+      { key: 'invoices', label: 'Invoices', icon: 'ReceiptText', componentKey: 'invoices', roles: ['admin', 'super_admin', 'store_admin', 'store_manager'], description: 'Invoice management with download, search, email and WhatsApp delivery.' },
       { key: 'delivery', label: 'Delivery', icon: 'MapPinned', componentKey: 'delivery', roles: ['admin', 'super_admin'], description: 'Shipment flow, delivery status, and logistics coordination.' },
       { key: 'queries', label: 'Queries', icon: 'MessageSquare', componentKey: 'queries', roles: ['admin', 'super_admin'], description: 'Customer support queue and issue tracking.' },
       { key: 'reviews', label: 'Reviews', icon: 'Star', componentKey: 'reviews', roles: ['admin', 'super_admin'], description: 'Review moderation and product feedback visibility.' },
       { key: 'coupons', label: 'Coupons', icon: 'Tag', componentKey: 'coupons', roles: ['admin', 'super_admin'], description: 'Coupon lifecycle and promotional management.' },
       { key: 'payment-settings', label: 'Payment & Checkout', icon: 'Wallet', componentKey: 'payment-settings', roles: ['admin', 'super_admin'], description: 'Control payment methods, shipping costs, and checkout options.' },
-      { key: 'cloud', label: 'Cloud Vault', icon: 'Cloud', componentKey: 'cloud', roles: ['admin', 'super_admin'], description: 'Admin media vault and secure cloud asset controls.' },
+      { key: 'cloud', label: 'Cloud Vault', icon: 'Cloud', componentKey: 'cloud', roles: ['admin', 'super_admin'], description: 'Admin media vault and secure asset controls.' },
     ],
   },
   {

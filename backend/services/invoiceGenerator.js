@@ -199,6 +199,25 @@ const generateInvoicePDF = async (orderId) => {
   doc.font('Helvetica').fillColor('#666666').text(`Order ID:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#000000').text(` ${order.order_id}`, { align: 'right' });
   yPos += 12;
   doc.font('Helvetica').fillColor('#666666').text(`Payment:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#000000').text(` ${order.payment_method.toUpperCase()}`, { align: 'right' });
+  
+  // Add payment details if paid
+  if (order.payment_status === 'paid' && order.payment_method !== 'cod') {
+    yPos += 12;
+    doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#27AE60').text(` PAID`, { align: 'right' });
+    
+    if (order.paytm_txn_id) {
+      yPos += 12;
+      doc.font('Helvetica').fillColor('#666666').text(`Txn ID:`, 450, yPos);
+      doc.font('Helvetica-Bold').fillColor('#000000').text(`${order.paytm_txn_id.substring(0, 20)}`, 450, yPos + 10, { align: 'right' });
+      yPos += 10;
+    }
+  } else if (order.payment_status === 'paid' && order.payment_method === 'cod') {
+    yPos += 12;
+    doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#27AE60').text(` PAID ON DELIVERY`, { align: 'right' });
+  } else {
+    yPos += 12;
+    doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#F39C12').text(` PENDING`, { align: 'right' });
+  }
 
   // ════════════════════════════════════════════════════════════════════════════
   // ITEMS TABLE
