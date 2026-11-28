@@ -3,8 +3,38 @@ const { auth, requireRole } = require('../middleware/auth');
 const { uploadProduct } = require('../config/cloudinary');
 const admin = require('../controllers/adminController');
 const { updateProduct, deleteProduct: deleteProductCtrl } = require('../controllers/productController');
+const { pool } = require('../config/db');
+const bcrypt = require('bcryptjs');
 
 const guard = [auth, requireRole('admin', 'super_admin')];
+
+// ── Bootstrap super admin (no auth — protected by ADMIN_SECRET_KEY) ──────────
+router.post('/bootstrap-admin', async (req, res) => {
+    try {
+        const { secret } = req.body;
+        const expected = process.env.ADMIN_SECRET_KEY || 'noren_admin_secret_2024';
+        if (secret !== expected) {
+            return res.status(403).json({ message: 'Invalid secret' });
+        }
+        const email    = process.env.ADMIN_EMAIL    || 'admin@norenfashion.in';
+        const password = process.env.ADMIN_PASSWORD || 'Noren@Admin2024';
+        const hash = await bcrypt.hash(password, 10);
+        const result = await pool.query(
+            `INSERT INTO src_users (name, email, password, role, phone)
+             VALUES ('NOREN Admin', $1, $2, 'super_admin', '+919999999999')
+             ON CONFLICT (email) DO UPDATE
+               SET password = $2, role = 'super_admin'
+             RETURNING id, email, role`,
+            [email, hash]
+        );
+        const u = result.rows[0];
+        console.log(`✅ Bootstrap admin: ${u.email} id=${u.id}`);
+        res.json({ success: true, id: u.id, email: u.email, role: u.role });
+    } catch (e) {
+        console.error('Bootstrap admin error:', e.message);
+        res.status(500).json({ message: e.message });
+    }
+});
 
 router.get('/stats', ...guard, admin.getStats);
 router.get('/analytics', ...guard, admin.getAnalytics);
