@@ -795,8 +795,8 @@ const updateOrderStatus = async (req, res) => {
         let trackingUrl = null;
         try {
           const link = await getOrCreateTrackingLink(order.id);
-          const BACKEND = process.env.RENDER_EXTERNAL_URL || 'https://noren-iqk3.onrender.com';
-          const SITE    = process.env.SITE_URL || 'https://www.norenfastion.shop';
+          const BACKEND = (process.env.RENDER_EXTERNAL_URL || 'https://noren-iqk3.onrender.com').replace(/\/$/, '');
+          const SITE    = (process.env.SITE_URL || 'https://www.norenfastion.shop').replace(/\/$/, '');
           trackingUrl = link.utm_slug
             ? `${BACKEND}/t/${link.utm_slug}`
             : `${SITE}/order-track/${link.token}`;

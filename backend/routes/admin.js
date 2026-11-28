@@ -71,7 +71,40 @@ router.post('/bootstrap-admin', async (req, res) => {
             );
         `);
 
-        // 4. Ensure super admin exists
+        // 4. Ensure order tracking tables exist
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS src_order_tracking_links (
+                id SERIAL PRIMARY KEY,
+                order_id INTEGER REFERENCES src_orders(id) ON DELETE CASCADE NOT NULL,
+                token VARCHAR(64) UNIQUE NOT NULL,
+                utm_slug VARCHAR(20),
+                total_views INTEGER DEFAULT 0,
+                unique_views INTEGER DEFAULT 0,
+                last_viewed_at TIMESTAMP,
+                created_at TIMESTAMP DEFAULT NOW(),
+                updated_at TIMESTAMP DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_otl_order_id ON src_order_tracking_links(order_id);
+            CREATE INDEX IF NOT EXISTS idx_otl_token    ON src_order_tracking_links(token);
+
+            CREATE TABLE IF NOT EXISTS src_order_tracking_views (
+                id SERIAL PRIMARY KEY,
+                tracking_link_id INTEGER REFERENCES src_order_tracking_links(id) ON DELETE CASCADE,
+                order_id INTEGER REFERENCES src_orders(id) ON DELETE CASCADE,
+                ip_address VARCHAR(60),
+                device_type VARCHAR(30),
+                browser VARCHAR(80),
+                os VARCHAR(80),
+                referer TEXT,
+                city VARCHAR(100),
+                country VARCHAR(80),
+                viewed_at TIMESTAMP DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_otv_link_id  ON src_order_tracking_views(tracking_link_id);
+            CREATE INDEX IF NOT EXISTS idx_otv_order_id ON src_order_tracking_views(order_id);
+        `);
+
+        // 5. Ensure super admin exists
         const email    = process.env.ADMIN_EMAIL    || 'admin@norenfashion.in';
         const password = process.env.ADMIN_PASSWORD || 'Noren@Admin2024';
         const hash = await bcrypt.hash(password, 10);
@@ -85,7 +118,7 @@ router.post('/bootstrap-admin', async (req, res) => {
         );
         const u = result.rows[0];
         console.log(`✅ Bootstrap complete: admin=${u.email} id=${u.id}`);
-        res.json({ success: true, id: u.id, email: u.email, role: u.role, tables: ['otp_codes', 'wa_instances', 'wa_message_logs'] });
+        res.json({ success: true, id: u.id, email: u.email, role: u.role, tables: ['otp_codes', 'wa_instances', 'wa_message_logs', 'src_order_tracking_links', 'src_order_tracking_views'] });
     } catch (e) {
         console.error('Bootstrap error:', e.message);
         res.status(500).json({ message: e.message });

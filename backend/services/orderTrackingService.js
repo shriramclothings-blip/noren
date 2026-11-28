@@ -18,14 +18,17 @@ function generateToken() {
     return crypto.randomBytes(32).toString('hex'); // 64 hex chars
 }
 
-// ── Build the public tracking URL ─────────────────────────────────────────────
+// ── Build the PUBLIC frontend tracking URL (no login required) ───────────────
 function buildTrackingUrl(token) {
-    return `${SITE_URL}/order-track/${token}`;
+    // Always points to the FRONTEND — norenfastion.shop/order-track/{token}
+    const base = (SITE_URL || 'https://www.norenfastion.shop').replace(/\/$/, '');
+    return `${base}/order-track/${token}`;
 }
 
-// ── Build a UTM-wrapped tracking URL via /t/:slug ────────────────────────────
+// ── Build a UTM-wrapped short URL via backend /t/:slug → redirects to frontend
 function buildUtmUrl(slug) {
-    return `${BACKEND_URL}/t/${slug}`;
+    const backend = (BACKEND_URL || 'https://noren-iqk3.onrender.com').replace(/\/$/, '');
+    return `${backend}/t/${slug}`;
 }
 
 // ── Create or retrieve tracking link for an order ────────────────────────────

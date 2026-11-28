@@ -248,12 +248,14 @@ const placeOrder = async (req, res) => {
       itemCount: items.length,
     }).catch(() => {});
 
-    // Generate public tracking link (non-blocking) then send WhatsApp + email
+    // Generate public tracking link then send WhatsApp + email
     getOrCreateTrackingLink(order.id).then(link => {
+      const BACKEND = (process.env.RENDER_EXTERNAL_URL || 'https://noren-iqk3.onrender.com').replace(/\/$/, '');
+      const SITE    = (process.env.SITE_URL || 'https://www.norenfastion.shop').replace(/\/$/, '');
+      // UTM short link (backend /t/:slug) → redirects to frontend page
       const trackingUrl = link.utm_slug
-        ? `${(process.env.RENDER_EXTERNAL_URL || 'https://noren-iqk3.onrender.com')}/t/${link.utm_slug}`
-        : `${(process.env.SITE_URL || 'https://www.norenfastion.shop')}/order-track/${link.token}`;
-      // Send WhatsApp order confirmation with tracking link
+        ? `${BACKEND}/t/${link.utm_slug}`
+        : `${SITE}/order-track/${link.token}`;
       sendOrderConfirmation(order.id, req.user.id, trackingUrl).catch(() => {});
     }).catch(() => {
       sendOrderConfirmation(order.id, req.user.id).catch(() => {});
@@ -362,9 +364,11 @@ const paytmCallback = async (req, res) => {
 
         // Generate tracking link and send WhatsApp confirmation
         getOrCreateTrackingLink(order.id).then(link => {
+          const BACKEND = (process.env.RENDER_EXTERNAL_URL || 'https://noren-iqk3.onrender.com').replace(/\/$/, '');
+          const SITE    = (process.env.SITE_URL || 'https://www.norenfastion.shop').replace(/\/$/, '');
           const trackingUrl = link.utm_slug
-            ? `${(process.env.RENDER_EXTERNAL_URL || 'https://noren-iqk3.onrender.com')}/t/${link.utm_slug}`
-            : `${(process.env.SITE_URL || 'https://www.norenfastion.shop')}/order-track/${link.token}`;
+            ? `${BACKEND}/t/${link.utm_slug}`
+            : `${SITE}/order-track/${link.token}`;
           sendOrderConfirmation(order.id, order.user_id, trackingUrl).catch(() => {});
         }).catch(() => {
           sendOrderConfirmation(order.id, order.user_id).catch(() => {});

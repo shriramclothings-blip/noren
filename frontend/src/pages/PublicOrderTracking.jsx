@@ -1,13 +1,14 @@
 import { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import {
-  Package, Truck, CheckCircle, Clock, XCircle, MapPin,
-  RefreshCw, ChevronDown, ChevronUp, Phone, Mail, ArrowLeft,
-  FileText, Share2, Copy
+  Package, Truck, CheckCircle, MapPin,
+  RefreshCw, ChevronDown, ChevronUp,
+  FileText, Share2, Copy, XCircle
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-const SITE_URL = import.meta.env.VITE_API_URL?.replace('/api', '') || 'https://noren-iqk3.onrender.com';
+// Always use the backend API URL — this page is public, no auth needed
+const API_BASE = import.meta.env.VITE_API_URL || 'https://noren-iqk3.onrender.com/api';
 
 const STAGES = [
   { key: 'confirmed',  label: 'Order Confirmed',  icon: CheckCircle },
@@ -64,7 +65,7 @@ export default function PublicOrderTracking() {
     else setRefreshing(true);
     setError(null);
     try {
-      const res = await fetch(`${SITE_URL}/api/track/${token}`);
+      const res = await fetch(`${API_BASE}/track/${token}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || 'Not found');
       setData(json);
