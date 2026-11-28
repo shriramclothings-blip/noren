@@ -7,6 +7,7 @@ const { attributeConversion } = require('./influencerController');
 const { sendMail } = require('../services/mailService');
 const { sellerNewOrder } = require('../services/sellerEmailTemplates');
 const { sendOrderConfirmation, sendOrderShipped, sendOrderDelivered, sendOrderCancelled } = require('../utils/whatsappNotifications');
+const { getOrCreateTrackingLink, getTrackingUrl } = require('../services/orderTrackingService');
 
 // ── Monitor helper ────────────────────────────────────────────────────────────
 const emitOrderEvent = (label, detail, level = 'success', meta = {}) => {
@@ -247,8 +248,16 @@ const placeOrder = async (req, res) => {
       itemCount: items.length,
     }).catch(() => {});
 
-    // Send WhatsApp order confirmation
-    sendOrderConfirmation(order.id, req.user.id).catch(() => {});
+    // Generate public tracking link (non-blocking) then send WhatsApp + email
+    getOrCreateTrackingLink(order.id).then(link => {
+      const trackingUrl = link.utm_slug
+        ? `${(process.env.RENDER_EXTERNAL_URL || 'https://noren-iqk3.onrender.com')}/t/${link.utm_slug}`
+        : `${(process.env.SITE_URL || 'https://www.norenfastion.shop')}/order-track/${link.token}`;
+      // Send WhatsApp order confirmation with tracking link
+      sendOrderConfirmation(order.id, req.user.id, trackingUrl).catch(() => {});
+    }).catch(() => {
+      sendOrderConfirmation(order.id, req.user.id).catch(() => {});
+    });
 
     res.status(201).json({ order, message: 'Order placed successfully' });
   } catch (err) {
@@ -350,6 +359,16 @@ const paytmCallback = async (req, res) => {
           paymentMethod: 'paytm',
           itemCount: itemsRes.rows.length,
         }).catch(() => {});
+
+        // Generate tracking link and send WhatsApp confirmation
+        getOrCreateTrackingLink(order.id).then(link => {
+          const trackingUrl = link.utm_slug
+            ? `${(process.env.RENDER_EXTERNAL_URL || 'https://noren-iqk3.onrender.com')}/t/${link.utm_slug}`
+            : `${(process.env.SITE_URL || 'https://www.norenfastion.shop')}/order-track/${link.token}`;
+          sendOrderConfirmation(order.id, order.user_id, trackingUrl).catch(() => {});
+        }).catch(() => {
+          sendOrderConfirmation(order.id, order.user_id).catch(() => {});
+        });
 
         const redirectUrl = `${process.env.PAYTM_FRONTEND_URL}/order-success?orderId=${order.id}`;
         return res.redirect(302, redirectUrl);

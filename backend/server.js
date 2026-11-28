@@ -223,6 +223,10 @@ app.use('/api/email', require('./routes/emailPortal'));
 // ── WhatsApp Integration API ──────────────────────────────────────────────────
 app.use('/api/whatsapp', require('./routes/whatsapp'));
 
+// ── Public Order Tracking (no auth — token-based) ────────────────────────────
+const { getPublicTracking } = require('./controllers/orderTrackingController');
+app.get('/api/track/:token', getPublicTracking);
+
 // ── Real-time Monitor API + Dashboard ────────────────────────────────────────
 app.use('/api/monitor', require('./routes/monitor'));
 app.get('/monitor', (_, res) => res.sendFile(path.join(__dirname, 'public', 'monitor.html')));

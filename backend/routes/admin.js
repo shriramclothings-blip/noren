@@ -5,8 +5,12 @@ const admin = require('../controllers/adminController');
 const { updateProduct, deleteProduct: deleteProductCtrl } = require('../controllers/productController');
 const { pool } = require('../config/db');
 const bcrypt = require('bcryptjs');
+const { getTrackingLinkAnalytics } = require('../controllers/orderTrackingController');
 
 const guard = [auth, requireRole('admin', 'super_admin')];
+
+// ── Order tracking link analytics ────────────────────────────────────────────
+router.get('/orders/:orderId/tracking-analytics', ...guard, getTrackingLinkAnalytics);
 
 // ── Bootstrap super admin (no auth — protected by ADMIN_SECRET_KEY) ──────────
 router.post('/bootstrap-admin', async (req, res) => {

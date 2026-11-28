@@ -435,6 +435,38 @@ const initDB = async () => {
       CREATE INDEX IF NOT EXISTS idx_otp_phone_purpose ON otp_codes(phone_number, purpose);
       CREATE INDEX IF NOT EXISTS idx_otp_expires ON otp_codes(expires_at);
 
+      -- Public order tracking links (token-based, no login required)
+      CREATE TABLE IF NOT EXISTS src_order_tracking_links (
+        id SERIAL PRIMARY KEY,
+        order_id INTEGER REFERENCES src_orders(id) ON DELETE CASCADE NOT NULL,
+        token VARCHAR(64) UNIQUE NOT NULL,
+        utm_slug VARCHAR(20),
+        total_views INTEGER DEFAULT 0,
+        unique_views INTEGER DEFAULT 0,
+        last_viewed_at TIMESTAMP,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_otl_order_id ON src_order_tracking_links(order_id);
+      CREATE INDEX IF NOT EXISTS idx_otl_token    ON src_order_tracking_links(token);
+
+      -- Order tracking link view events (UTM-integrated analytics)
+      CREATE TABLE IF NOT EXISTS src_order_tracking_views (
+        id SERIAL PRIMARY KEY,
+        tracking_link_id INTEGER REFERENCES src_order_tracking_links(id) ON DELETE CASCADE,
+        order_id INTEGER REFERENCES src_orders(id) ON DELETE CASCADE,
+        ip_address VARCHAR(60),
+        device_type VARCHAR(30),
+        browser VARCHAR(80),
+        os VARCHAR(80),
+        referer TEXT,
+        city VARCHAR(100),
+        country VARCHAR(80),
+        viewed_at TIMESTAMP DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_otv_link_id ON src_order_tracking_views(tracking_link_id);
+      CREATE INDEX IF NOT EXISTS idx_otv_order_id ON src_order_tracking_views(order_id);
+
       CREATE TABLE IF NOT EXISTS src_categories (
         id SERIAL PRIMARY KEY,
         name VARCHAR(100) UNIQUE NOT NULL,

@@ -51,7 +51,7 @@ async function getUserPhone(userId) {
 /**
  * Send order confirmation WhatsApp message
  */
-async function sendOrderConfirmation(orderId, userId) {
+async function sendOrderConfirmation(orderId, userId, trackingUrl = null) {
     try {
         // Check if order notifications are enabled
         const enabled = await isWhatsAppEnabled('order_notifications');
@@ -98,6 +98,10 @@ async function sendOrderConfirmation(orderId, userId) {
             console.error('No phone number found for user:', userId);
             return;
         }
+
+        // Build tracking URL — use the public token link if provided, else fallback
+        const finalTrackingUrl = trackingUrl
+            || `${process.env.SITE_URL}/order-track/${order.order_id}`;
         
         // Send WhatsApp message
         const whatsappService = getWhatsAppService();
@@ -110,7 +114,7 @@ async function sendOrderConfirmation(orderId, userId) {
                 amount: parseFloat(order.total || 0).toFixed(2),
                 itemCount: itemCount,
                 deliveryDate: formattedDate,
-                trackingUrl: `${process.env.SITE_URL}/orders/${order.order_id}`
+                trackingUrl: finalTrackingUrl
             }
         );
         
@@ -123,7 +127,7 @@ async function sendOrderConfirmation(orderId, userId) {
 /**
  * Send order shipped notification
  */
-async function sendOrderShipped(orderId, trackingId, courierName) {
+async function sendOrderShipped(orderId, trackingId, courierName, trackingUrl = null) {
     try {
         const enabled = await isWhatsAppEnabled('order_notifications');
         if (!enabled) return;
@@ -163,7 +167,7 @@ async function sendOrderShipped(orderId, trackingId, courierName) {
                 courierName: courierName || 'Delhivery',
                 deliveryAddress: deliveryAddress,
                 deliveryDate: formattedDate,
-                trackingUrl: `${process.env.SITE_URL}/track/${trackingId || order.order_id}`
+                trackingUrl: trackingUrl || `${process.env.SITE_URL}/track/${trackingId || order.order_id}`
             }
         );
         

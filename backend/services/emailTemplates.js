@@ -474,7 +474,7 @@ module.exports = {
   // ─────────────────────────────────────────────────────────────
   // ORDER: Status update (shipped / delivered / cancelled)
   // ─────────────────────────────────────────────────────────────
-  orderStatusUpdate: (name, orderId, status, trackingId, awb) => {
+  orderStatusUpdate: (name, orderId, status, trackingId, awb, trackingUrl) => {
     const statusConfig = {
       shipped:   { badge: 'Shipped 📦',   color: '#2563eb', msg: 'Great news! Your order has been dispatched and is on its way to you.' },
       delivered: { badge: 'Delivered ✓',  color: '#16a34a', msg: 'Your order has been delivered. We hope you love your new pieces from NOREN.' },
@@ -486,12 +486,13 @@ module.exports = {
     const rows = [['Order Reference', `#${orderId}`], ['Status', s.badge]];
     if (trackingId) rows.push(['Tracking ID', trackingId]);
     if (awb) rows.push(['AWB Number', awb]);
+    const ctaUrl = trackingUrl || (SITE + '/orders');
     return wrap(`
       ${badge(s.badge, s.color)}
       ${h2(`Hi ${name},`)}
       ${para(s.msg)}
       ${infoBox(rows)}
-      ${btn('View Order Details', SITE + '/orders')}
+      ${btn(trackingUrl ? 'Track Your Order' : 'View Order Details', ctaUrl)}
     `);
   },
 

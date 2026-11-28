@@ -1,5 +1,5 @@
 ﻿import { useState, useEffect, useCallback } from 'react';
-import { Search, Truck, X, ChevronDown, ChevronUp, MapPin, CreditCard, Package, User, Phone, Mail, Hash, Calendar, Tag, CheckCircle, Clock, RefreshCw } from 'lucide-react';
+import { Search, Truck, X, ChevronDown, ChevronUp, MapPin, CreditCard, Package, User, Phone, Mail, Hash, Calendar, Tag, CheckCircle, Clock, RefreshCw, ExternalLink, BarChart2, Eye } from 'lucide-react';
 import api from '../../utils/api';
 import toast from 'react-hot-toast';
 
@@ -67,6 +67,18 @@ export default function AdminOrders() {
   const [updating, setUpdating]   = useState(null);
   const [shipping, setShipping]   = useState(null);
   const [cancelling, setCancelling] = useState(null);
+  const [trackingData, setTrackingData] = useState({}); // keyed by order.id
+
+  // Load tracking link analytics when an order is expanded
+  const loadTrackingData = useCallback(async (orderId) => {
+    if (trackingData[orderId]) return; // already loaded
+    try {
+      const res = await api.get(`/admin/orders/${orderId}/tracking-analytics`);
+      setTrackingData(prev => ({ ...prev, [orderId]: res.data.link || null }));
+    } catch {
+      setTrackingData(prev => ({ ...prev, [orderId]: null }));
+    }
+  }, [trackingData]);
   const LIMIT = 15;
 
   const fetchOrders = useCallback(async () => {
@@ -174,7 +186,11 @@ export default function AdminOrders() {
                   {/* ── Collapsed header row ── */}
                   <div
                     style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer', flexWrap: 'wrap' }}
-                    onClick={() => setExpanded(isOpen ? null : o.id)}>
+                    onClick={() => {
+                      const next = isOpen ? null : o.id;
+                      setExpanded(next);
+                      if (next) loadTrackingData(o.id);
+                    }}>
 
                     {/* Status dot */}
                     <div style={{ width: 10, height: 10, borderRadius: '50%', background: s.dot, flexShrink: 0 }} />
@@ -336,6 +352,65 @@ export default function AdminOrders() {
                           )}
                         </div>
                       </div>
+
+                      {/* ── Tracking Link Analytics ── */}
+                      {(() => {
+                        const tl = trackingData[o.id];
+                        const SITE = 'https://norenfastion.shop';
+                        const trackUrl = tl?.token ? `${SITE}/order-track/${tl.token}` : null;
+                        return (
+                          <div style={{ background: '#faf9f7', borderRadius: 12, padding: '14px 16px', border: '1px solid #f0ebe3' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <BarChart2 size={14} color="#c9a96e" />
+                                <span style={{ fontSize: 10, fontWeight: 700, color: '#5a5750', textTransform: 'uppercase', letterSpacing: '0.14em' }}>Tracking Link Analytics</span>
+                              </div>
+                              {trackUrl && (
+                                <a href={trackUrl} target="_blank" rel="noopener noreferrer"
+                                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#c9a96e', textDecoration: 'none', fontWeight: 600, border: '1px solid #e6e0d8', padding: '4px 10px', borderRadius: 6 }}>
+                                  <ExternalLink size={11} /> Open Link
+                                </a>
+                              )}
+                            </div>
+                            {tl === undefined ? (
+                              <p style={{ fontSize: 12, color: '#9ca3af' }}>Loading…</p>
+                            ) : !tl || !trackUrl ? (
+                              <p style={{ fontSize: 12, color: '#9ca3af' }}>No tracking link generated yet. Will be created on next order update.</p>
+                            ) : (
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))', gap: 10, marginBottom: 10 }}>
+                                {[
+                                  { label: 'Total Views', value: tl.total_views || 0, icon: Eye },
+                                  { label: 'Unique Views', value: tl.unique_views || 0, icon: User },
+                                ].map(stat => (
+                                  <div key={stat.label} style={{ background: '#f5f0e8', borderRadius: 8, padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <stat.icon size={14} color="#c9a96e" />
+                                    <div>
+                                      <p style={{ fontSize: 11, color: '#9e9a94', marginBottom: 2 }}>{stat.label}</p>
+                                      <p style={{ fontSize: 18, fontWeight: 800, color: '#1a1a18' }}>{stat.value}</p>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {tl?.last_viewed_at && (
+                              <p style={{ fontSize: 11, color: '#9ca3af' }}>
+                                Last viewed: {new Date(tl.last_viewed_at).toLocaleString('en-IN')}
+                              </p>
+                            )}
+                            {trackUrl && (
+                              <div style={{ marginTop: 10, background: '#f5f0e8', borderRadius: 6, padding: '8px 10px', display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <span style={{ fontSize: 11, color: '#5a5750', fontFamily: 'monospace', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {trackUrl}
+                                </span>
+                                <button onClick={() => { navigator.clipboard?.writeText(trackUrl); toast.success('Link copied!'); }}
+                                  style={{ background: 'none', border: '1px solid #e6e0d8', color: '#c9a96e', cursor: 'pointer', padding: '4px 8px', fontSize: 11, fontWeight: 600, borderRadius: 4, flexShrink: 0 }}>
+                                  Copy
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* ── Actions bar ── */}
                       <div style={{ background: '#f5f0e8', borderRadius: 12, padding: '14px 16px', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>

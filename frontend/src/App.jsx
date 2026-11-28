@@ -30,6 +30,7 @@ const Profile       = lazy(() => import('./pages/Profile'));
 const Contact       = lazy(() => import('./pages/Contact'));
 const TrackQuery    = lazy(() => import('./pages/TrackQuery'));
 const TrackOrder    = lazy(() => import('./pages/TrackOrder'));
+const PublicOrderTracking = lazy(() => import('./pages/PublicOrderTracking'));
 const PrivacyPolicy     = lazy(() => import('./pages/legal/PrivacyPolicy'));
 const TermsConditions   = lazy(() => import('./pages/legal/TermsConditions'));
 const RefundPolicy      = lazy(() => import('./pages/legal/RefundPolicy'));
@@ -111,6 +112,8 @@ export default function App() {
                   <Route path="/contact" element={<Contact />} />
                   <Route path="/track-query" element={<TrackQuery />} />
                   <Route path="/track-order/:id" element={<ProtectedRoute><TrackOrder /></ProtectedRoute>} />
+                  {/* Public order tracking — no login required, token-based */}
+                  <Route path="/order-track/:token" element={<PublicOrderTracking />} />
                   <Route path="/privacy" element={<PrivacyPolicy />} />
                   <Route path="/terms" element={<TermsConditions />} />
                   <Route path="/refund" element={<RefundPolicy />} />

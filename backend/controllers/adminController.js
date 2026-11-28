@@ -786,14 +786,25 @@ const updateOrderStatus = async (req, res) => {
     // Send order status email (non-blocking)
     const { sendMail } = require('../services/mailService');
     const { orderStatusUpdate } = require('../services/emailTemplates');
-    pool.query('SELECT name, email FROM src_users WHERE id=$1', [order.user_id]).then(userRes => {
+    const { getOrCreateTrackingLink } = require('../services/orderTrackingService');
+    pool.query('SELECT name, email FROM src_users WHERE id=$1', [order.user_id]).then(async userRes => {
       if (userRes.rows.length) {
         const trackingId = order.tracking_id || null;
         const awb = order.awb_number || null;
+        // Get/create public tracking link
+        let trackingUrl = null;
+        try {
+          const link = await getOrCreateTrackingLink(order.id);
+          const BACKEND = process.env.RENDER_EXTERNAL_URL || 'https://noren-iqk3.onrender.com';
+          const SITE    = process.env.SITE_URL || 'https://www.norenfastion.shop';
+          trackingUrl = link.utm_slug
+            ? `${BACKEND}/t/${link.utm_slug}`
+            : `${SITE}/order-track/${link.token}`;
+        } catch {}
         sendMail(
           userRes.rows[0].email,
           `Order #${order.order_id} – ${status.charAt(0).toUpperCase() + status.slice(1)} | NOREN`,
-          orderStatusUpdate(userRes.rows[0].name, order.order_id, status, trackingId, awb)
+          orderStatusUpdate(userRes.rows[0].name, order.order_id, status, trackingId, awb, trackingUrl)
         ).catch(() => {});
       }
     }).catch(() => {});
