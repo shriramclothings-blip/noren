@@ -81,143 +81,192 @@ async function sendInvoiceAutomatically(orderId, userId) {
 
         const pdfBuffer = Buffer.concat(chunks);
 
-        // Create professional email content
-        const emailSubject = `Your Invoice ${order.invoice_number} - Order Confirmation | ${company.company_name}`;
-        
-        const emailBody = `
-<!DOCTYPE html>
-<html>
+        // Email subject
+        const emailSubject = `Invoice ${order.invoice_number} - Your NOREN Order #${order.order_id}`;
+
+        // Items rows HTML
+        const itemsHtml = (order.items || []).map(item => `
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #F0F0F0;font-size:13px;color:#222;">
+              ${item.title || 'Product'}
+              ${item.size ? `<br><span style="font-size:11px;color:#888;">Size: ${item.size}</span>` : ''}
+            </td>
+            <td style="padding:10px 12px;border-bottom:1px solid #F0F0F0;font-size:13px;color:#222;text-align:center;">${item.quantity}</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #F0F0F0;font-size:13px;color:#222;text-align:right;">Rs. ${Number(item.price).toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #F0F0F0;font-size:13px;font-weight:600;color:#000;text-align:right;">Rs. ${Number(item.price * item.quantity).toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
+          </tr>
+        `).join('');
+
+        const subtotal = Number(order.subtotal || 0);
+        const discount = Number(order.discount_amount || 0);
+        const shipping = Number(order.delivery_charge || 0);
+        const total    = Number(order.total || 0);
+        const isPaid   = order.payment_status === 'paid';
+        const isCOD    = (order.payment_method || '').toLowerCase() === 'cod';
+        const statusLabel = isPaid ? 'Paid' : isCOD ? 'Cash On Delivery' : 'Pending';
+        const statusColor = isPaid ? '#2E7D32' : '#E65100';
+        const statusBg    = isPaid ? '#E8F5E9'  : '#FFF3E0';
+        const payMethod   = isCOD ? 'COD' : (order.payment_method || 'Online').toUpperCase();
+
+        const discountRow = discount > 0 ? `
+          <tr>
+            <td style="padding:6px 0;font-size:13px;color:#555;">Discount</td>
+            <td style="padding:6px 0;font-size:13px;color:#E65100;text-align:right;font-weight:600;">- Rs. ${discount.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
+          </tr>` : '';
+
+        const emailBody = `<!DOCTYPE html>
+<html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <style>
-    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #333; margin: 0; padding: 0; }
-    .container { max-width: 600px; margin: 0 auto; background: #ffffff; }
-    .header { background: linear-gradient(135deg, #4A90E2 0%, #357ABD 100%); color: #ffffff; padding: 40px 20px; text-align: center; }
-    .header h1 { margin: 0 0 10px 0; font-size: 28px; font-weight: 900; }
-    .header p { margin: 0; font-size: 14px; opacity: 0.95; }
-    .content { padding: 40px 30px; }
-    .greeting { font-size: 18px; font-weight: 600; color: #111827; margin-bottom: 20px; }
-    .message { font-size: 15px; color: #374151; margin-bottom: 25px; line-height: 1.7; }
-    .invoice-box { background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 10px; padding: 25px; margin: 25px 0; }
-    .invoice-details { margin: 0; }
-    .invoice-details dt { font-size: 13px; color: #6B7280; font-weight: 500; margin-bottom: 5px; }
-    .invoice-details dd { font-size: 15px; color: #111827; font-weight: 700; margin: 0 0 15px 0; }
-    .items-summary { background: #ffffff; border: 1px solid #E5E7EB; border-radius: 8px; padding: 20px; margin: 20px 0; }
-    .items-summary h3 { margin: 0 0 15px 0; font-size: 16px; color: #111827; }
-    .item { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #F3F4F6; }
-    .item:last-child { border-bottom: none; }
-    .item-name { font-size: 14px; color: #374151; }
-    .item-qty { font-size: 13px; color: #6B7280; }
-    .total-box { background: #4A90E2; color: #ffffff; padding: 20px; border-radius: 8px; text-align: center; margin: 25px 0; }
-    .total-box .label { font-size: 14px; opacity: 0.9; margin-bottom: 5px; }
-    .total-box .amount { font-size: 32px; font-weight: 900; }
-    .cta-button { display: inline-block; background: #4A90E2; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-size: 15px; font-weight: 600; margin: 20px 0; }
-    .footer { background: #F9FAFB; padding: 30px 20px; text-align: center; border-top: 1px solid #E5E7EB; }
-    .footer-links { margin: 15px 0; }
-    .footer-links a { color: #4A90E2; text-decoration: none; margin: 0 10px; font-size: 13px; }
-    .footer-note { font-size: 12px; color: #9CA3AF; margin-top: 15px; }
-    .contact-info { margin: 20px 0; padding: 20px; background: #ffffff; border: 1px solid #E5E7EB; border-radius: 8px; }
-    .contact-info p { margin: 5px 0; font-size: 13px; color: #6B7280; }
-    .highlight { color: #4A90E2; font-weight: 600; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 </head>
-<body>
-  <div class="container">
-    <!-- Header -->
-    <div class="header">
-      <h1>${company.company_name}</h1>
-      <p>${company.company_tagline || 'Premium Fashion & Lifestyle'}</p>
-    </div>
+<body style="margin:0;padding:0;background:#F5F5F5;font-family:'Segoe UI',Arial,sans-serif;">
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#F5F5F5;padding:30px 0;">
+<tr><td align="center">
+<table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:4px;overflow:hidden;border:1px solid #E0E0E0;">
 
-    <!-- Content -->
-    <div class="content">
-      <div class="greeting">Hello ${order.full_name}! 👋</div>
-      
-      <div class="message">
-        <p>Thank you for your order! We're excited to process your purchase and get it delivered to you as soon as possible.</p>
-        <p>Your invoice is attached to this email. You can also download it anytime from your account.</p>
-      </div>
+  <!-- HEADER -->
+  <tr>
+    <td style="background:#000000;padding:28px 36px;">
+      <table width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td>
+            <div style="font-size:28px;font-weight:900;color:#ffffff;letter-spacing:2px;">NOREN</div>
+            <div style="font-size:9px;font-weight:400;color:#AAAAAA;letter-spacing:4px;margin-top:4px;">FASHION BEYOND TRENDS</div>
+          </td>
+          <td align="right" style="vertical-align:top;">
+            <div style="font-size:11px;color:#AAAAAA;">Invoice No.</div>
+            <div style="font-size:14px;font-weight:700;color:#ffffff;margin-top:2px;">${order.invoice_number}</div>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
 
-      <!-- Invoice Details -->
-      <div class="invoice-box">
-        <dl class="invoice-details">
-          <dt>Invoice Number</dt>
-          <dd>${order.invoice_number}</dd>
-          
-          <dt>Order ID</dt>
-          <dd>${order.order_id}</dd>
-          
-          <dt>Order Date</dt>
-          <dd>${new Date(order.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</dd>
-          
-          <dt>Payment Method</dt>
-          <dd>${order.payment_method.toUpperCase()}</dd>
-        </dl>
-      </div>
+  <!-- INVOICE BANNER -->
+  <tr>
+    <td style="padding:24px 36px 16px;border-bottom:2px solid #000000;">
+      <table width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td>
+            <div style="font-size:22px;font-weight:900;color:#000000;">INVOICE</div>
+            <div style="font-size:12px;color:#777777;margin-top:4px;">Thank you for shopping with NOREN</div>
+          </td>
+          <td align="right" style="vertical-align:top;">
+            <table cellpadding="3" cellspacing="0">
+              <tr>
+                <td style="font-size:11px;color:#888;text-align:right;">Order ID</td>
+                <td style="font-size:11px;color:#888;padding:0 6px;">:</td>
+                <td style="font-size:11px;color:#000;font-weight:600;">#${order.order_id}</td>
+              </tr>
+              <tr>
+                <td style="font-size:11px;color:#888;text-align:right;">Date</td>
+                <td style="font-size:11px;color:#888;padding:0 6px;">:</td>
+                <td style="font-size:11px;color:#000;">${new Date(order.created_at).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}</td>
+              </tr>
+              <tr>
+                <td style="font-size:11px;color:#888;text-align:right;">Payment</td>
+                <td style="font-size:11px;color:#888;padding:0 6px;">:</td>
+                <td style="font-size:11px;color:#000;">${payMethod}</td>
+              </tr>
+              <tr>
+                <td style="font-size:11px;color:#888;text-align:right;">Status</td>
+                <td style="font-size:11px;color:#888;padding:0 6px;">:</td>
+                <td><span style="background:${statusBg};color:${statusColor};font-size:10px;font-weight:700;padding:2px 8px;border-radius:3px;">${statusLabel}</span></td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
 
-      <!-- Items Summary -->
-      <div class="items-summary">
-        <h3>Order Summary</h3>
-        ${order.items ? order.items.map(item => `
-          <div class="item">
-            <div>
-              <div class="item-name">${item.title}</div>
-              <div class="item-qty">Size: ${item.size} × Qty: ${item.quantity}</div>
-            </div>
-            <div class="item-name">₹${(item.price * item.quantity).toLocaleString('en-IN')}</div>
-          </div>
-        `).join('') : ''}
+  <!-- DELIVERY ADDRESS -->
+  <tr>
+    <td style="padding:20px 36px;background:#FAFAFA;border-bottom:1px solid #EEEEEE;">
+      <div style="font-size:10px;font-weight:700;color:#888888;letter-spacing:1px;margin-bottom:8px;">DELIVER TO</div>
+      <div style="font-size:14px;font-weight:700;color:#000000;">${order.full_name || order.user_name || 'Customer'}</div>
+      <div style="font-size:12px;color:#555555;margin-top:4px;">${order.mobile || ''}</div>
+      <div style="font-size:12px;color:#555555;margin-top:2px;">
+        ${[order.address, order.landmark, order.city, order.state ? order.state + ' - ' + order.pincode : order.pincode].filter(Boolean).join(', ')}
       </div>
+    </td>
+  </tr>
 
-      <!-- Total -->
-      <div class="total-box">
-        <div class="label">Total Amount</div>
-        <div class="amount">₹${Number(order.total).toLocaleString('en-IN')}</div>
-      </div>
+  <!-- ITEMS TABLE -->
+  <tr>
+    <td style="padding:0 36px 0;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:0;">
+        <tr style="background:#000000;">
+          <th style="padding:10px 12px;font-size:11px;color:#fff;font-weight:700;text-align:left;">Product</th>
+          <th style="padding:10px 12px;font-size:11px;color:#fff;font-weight:700;text-align:center;">Qty</th>
+          <th style="padding:10px 12px;font-size:11px;color:#fff;font-weight:700;text-align:right;">Unit Price</th>
+          <th style="padding:10px 12px;font-size:11px;color:#fff;font-weight:700;text-align:right;">Total</th>
+        </tr>
+        ${itemsHtml}
+      </table>
+    </td>
+  </tr>
 
-      <!-- Delivery Address -->
-      <div class="contact-info">
-        <p><strong>📍 Delivery Address:</strong></p>
-        <p>${order.address}${order.landmark ? ', ' + order.landmark : ''}</p>
-        <p>${order.city}, ${order.state} - ${order.pincode}</p>
-        <p><strong>📞 Contact:</strong> ${order.mobile}</p>
-      </div>
+  <!-- TOTALS -->
+  <tr>
+    <td style="padding:0 36px 24px;">
+      <table width="100%" cellpadding="0" cellspacing="0">
+        <tr><td colspan="2" style="padding:12px 0 0;"></td></tr>
+        <tr>
+          <td style="padding:6px 0;font-size:13px;color:#555;">Subtotal</td>
+          <td style="padding:6px 0;font-size:13px;color:#000;text-align:right;">Rs. ${subtotal.toLocaleString('en-IN',{minimumFractionDigits:2})}</td>
+        </tr>
+        ${discountRow}
+        <tr>
+          <td style="padding:6px 0;font-size:13px;color:#555;">Shipping Charges</td>
+          <td style="padding:6px 0;font-size:13px;color:#000;text-align:right;">${shipping === 0 ? 'FREE' : 'Rs. ' + shipping.toLocaleString('en-IN',{minimumFractionDigits:2})}</td>
+        </tr>
+        <tr>
+          <td colspan="2" style="padding:4px 0;border-bottom:2px solid #000;"></td>
+        </tr>
+        <tr style="background:#000000;">
+          <td style="padding:12px;font-size:14px;font-weight:700;color:#ffffff;">Grand Total</td>
+          <td style="padding:12px;font-size:16px;font-weight:900;color:#ffffff;text-align:right;">Rs. ${total.toLocaleString('en-IN',{minimumFractionDigits:2})}</td>
+        </tr>
+      </table>
+    </td>
+  </tr>
 
-      <div class="message">
-        <p>🎉 <strong>What's Next?</strong></p>
-        <ul style="margin: 10px 0; padding-left: 20px;">
-          <li>Your order is being processed</li>
-          <li>You'll receive tracking details once shipped</li>
-          <li>Estimated delivery: 3-7 business days</li>
-        </ul>
-      </div>
-    </div>
+  <!-- PDF NOTE -->
+  <tr>
+    <td style="padding:16px 36px;background:#F9F9F9;border-top:1px solid #EEEEEE;border-bottom:1px solid #EEEEEE;">
+      <table width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td style="font-size:12px;color:#555555;">
+            📎 <strong>Your invoice PDF is attached</strong> to this email. You can also download it anytime from your
+            <a href="${process.env.SITE_URL || 'https://www.norenfastion.shop'}/orders" style="color:#000000;font-weight:600;">My Orders</a> page.
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
 
-    <!-- Footer -->
-    <div class="footer">
-      <div class="contact-info" style="border: none;">
-        <p><strong>Need Help?</strong></p>
-        <p>📧 Email: ${company.email}</p>
-        <p>📱 Phone: ${company.phone}</p>
-        <p>🌐 Website: ${company.website}</p>
+  <!-- FOOTER -->
+  <tr>
+    <td style="padding:24px 36px;text-align:center;">
+      <div style="font-size:11px;color:#888888;margin-bottom:8px;">Need help? Contact us</div>
+      <div style="font-size:12px;color:#333333;">${company.phone || '+91 9104958505'} &nbsp;|&nbsp; ${company.email || 'support@norenfastion.shop'}</div>
+      <div style="margin-top:16px;padding-top:16px;border-top:1px solid #EEEEEE;">
+        <span style="font-size:12px;font-weight:700;color:#000;letter-spacing:1px;">STAY STYLISH. STAY UNIQUE.</span><br>
+        <span style="font-size:10px;color:#888888;">— TEAM NOREN —</span>
       </div>
-      
-      <div class="footer-links">
-        <a href="https://${company.website}/orders">My Orders</a> •
-        <a href="https://${company.website}/track-query">Track Order</a> •
-        <a href="https://${company.website}/contact">Contact Support</a>
+      <div style="margin-top:12px;font-size:10px;color:#BBBBBB;">
+        This is an automated email. Please do not reply directly to this message.
       </div>
-      
-      <div class="footer-note">
-        <p>This is an automated email. Please do not reply to this email.</p>
-        <p>© ${new Date().getFullYear()} ${company.company_name}. All rights reserved.</p>
-      </div>
-    </div>
-  </div>
+    </td>
+  </tr>
+
+</table>
+</td></tr>
+</table>
 </body>
-</html>
-        `;
+</html>`;
 
         // Send email
         await sendMail(
