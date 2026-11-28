@@ -233,14 +233,22 @@ async function sendInvoiceAutomatically(orderId, userId) {
     </td>
   </tr>
 
-  <!-- PDF NOTE -->
+  <!-- PDF NOTE + INVOICE LINK -->
   <tr>
     <td style="padding:16px 36px;background:#F9F9F9;border-top:1px solid #EEEEEE;border-bottom:1px solid #EEEEEE;">
       <table width="100%" cellpadding="0" cellspacing="0">
         <tr>
-          <td style="font-size:12px;color:#555555;">
+          <td style="font-size:12px;color:#555555;padding-bottom:12px;">
             📎 <strong>Your invoice PDF is attached</strong> to this email. You can also download it anytime from your
             <a href="${process.env.SITE_URL || 'https://www.norenfastion.shop'}/orders" style="color:#000000;font-weight:600;">My Orders</a> page.
+          </td>
+        </tr>
+        <tr>
+          <td align="center" style="padding-top:4px;">
+            <a href="${baseUrl}/invoice/${order.invoice_token}"
+               style="display:inline-block;background:#000000;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;padding:12px 32px;border-radius:3px;letter-spacing:0.5px;">
+              VIEW INVOICE ONLINE
+            </a>
           </td>
         </tr>
       </table>
