@@ -53,7 +53,10 @@ const auth = async (req, res, next) => {
 };
 
 const requireRole = (...roles) => (req, res, next) => {
-  if (!req.user || !roles.includes(req.user.role))
+  if (!req.user) return res.status(403).json({ message: 'Access denied' });
+  // super_admin bypasses all role checks
+  if (req.user.role === 'super_admin') return next();
+  if (!roles.includes(req.user.role))
     return res.status(403).json({ message: 'Access denied' });
   next();
 };

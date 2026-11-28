@@ -163,10 +163,13 @@ export const ERP_MODULE_MAP = Object.fromEntries(
 export const canAccessModule = (user, module) => {
   if (!user || !module) return false;
 
-  // super_admin and admin get full access to everything
-  if (user.role === 'super_admin' || user.role === 'admin') return true;
+  // super_admin gets full access to everything — no exceptions
+  if (user.role === 'super_admin') return true;
 
-  // Role-restricted items (e.g. super-admin panel)
+  // admin gets full access to everything
+  if (user.role === 'admin') return true;
+
+  // Role-restricted items
   if (module.roles?.length) {
     return module.roles.includes(user.role);
   }
@@ -181,11 +184,10 @@ export const canAccessModule = (user, module) => {
 };
 
 export const getVisibleNavGroups = (user) => {
-  // If no user yet, return empty
   if (!user) return [];
 
-  // admin and super_admin see everything
-  if (user.role === 'admin' || user.role === 'super_admin') {
+  // super_admin and admin see everything — all groups, all items
+  if (user.role === 'super_admin' || user.role === 'admin') {
     return ERP_NAV_GROUPS;
   }
 
