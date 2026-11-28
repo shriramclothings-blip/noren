@@ -590,6 +590,16 @@ initDB()
       const { autoMigrate } = require('./autoMigrate');
       autoMigrate().then(() => {
         console.log('✅ Database migrations completed');
+
+        // ── Ensure super admin exists (auto-creates after every DB switch) ──
+        try {
+          const { ensureSuperAdmin } = require('./utils/ensureSuperAdmin');
+          ensureSuperAdmin().catch(adminErr => {
+            console.warn('⚠️  Super admin check skipped:', adminErr.message);
+          });
+        } catch (adminErr) {
+          console.warn('⚠️  Super admin module failed to load:', adminErr.message);
+        }
       }).catch(migErr => {
         console.warn('⚠️  Migration skipped:', migErr.message);
         if (migErr.message && migErr.message.includes('quota')) {
