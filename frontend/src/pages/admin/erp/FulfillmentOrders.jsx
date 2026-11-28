@@ -80,8 +80,8 @@ export default function FulfillmentOrders({ onViewOrder }) {
         ...(dateTo         && { date_to: dateTo }),
       });
       const res = await api.get(`/fulfillment/orders?${params}`);
-      setOrders(res.data.orders);
-      setTotal(res.data.total);
+      setOrders(res.data.orders ?? []);
+      setTotal(res.data.total ?? 0);
     } catch {
       toast.error('Failed to load orders');
     } finally {

@@ -200,6 +200,16 @@ export default function FulfillmentOrderDetail() {
     </div>
   );
 
+  if (!data || !data.order) return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 48 }}>
+      <AlertTriangle size={36} color="#ef4444" />
+      <p style={{ fontSize: 15, color: '#fca5a5', margin: 0 }}>Failed to load order details.</p>
+      <button onClick={load} style={{ padding: '8px 20px', background: 'rgba(255,255,255,0.07)', border: 'none', borderRadius: 8, color: '#94a3b8', cursor: 'pointer', fontSize: 13 }}>
+        Retry
+      </button>
+    </div>
+  );
+
   const o    = data.order;
   const sum = data.summary;
   const isCOD = o.payment_method === 'cod';

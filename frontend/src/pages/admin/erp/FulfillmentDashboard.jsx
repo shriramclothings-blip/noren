@@ -122,9 +122,19 @@ export default function FulfillmentDashboard({ onNavigate }) {
     </div>
   );
 
-  const kpi = data?.kpi;
-  const charts = data?.charts;
-  const pipeTotal = kpi ? Object.values(kpi.pipeline).reduce((s, v) => s + v, 0) : 0;
+  if (!data || !data.kpi) return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 48, color: '#475569' }}>
+      <AlertTriangle size={36} color="#ef4444" />
+      <p style={{ fontSize: 15, color: '#fca5a5', margin: 0 }}>Failed to load dashboard data.</p>
+      <button onClick={load} style={{ padding: '8px 20px', background: 'rgba(255,255,255,0.07)', border: 'none', borderRadius: 8, color: '#94a3b8', cursor: 'pointer', fontSize: 13 }}>
+        Retry
+      </button>
+    </div>
+  );
+
+  const kpi = data.kpi;
+  const charts = data.charts;
+  const pipeTotal = kpi.pipeline ? Object.values(kpi.pipeline).reduce((s, v) => s + v, 0) : 0;
 
   return (
     <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 24 }}>

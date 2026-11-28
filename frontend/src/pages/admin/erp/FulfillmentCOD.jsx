@@ -37,8 +37,8 @@ export default function FulfillmentCOD({ onViewOrder }) {
         ...(search && { search }),
       });
       const res = await api.get(`/fulfillment/cod?${params}`);
-      setOrders(res.data.orders);
-      setTotal(res.data.total);
+      setOrders(res.data.orders ?? []);
+      setTotal(res.data.total ?? 0);
     } catch {
       toast.error('Failed to load COD orders');
     } finally { setLoading(false); }
