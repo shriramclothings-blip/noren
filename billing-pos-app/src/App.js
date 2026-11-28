@@ -46,6 +46,7 @@ import FinancialReports from './pages/FinancialReports';
 import ABCAnalysis from './pages/ABCAnalysis';
 import WebsiteIntegration from './pages/WebsiteIntegration';
 import AIInventoryDashboard from './components/AIInventoryDashboard';
+import FulfillmentCenter from './pages/FulfillmentCenter';
 import { DEFAULT_FEATURE_TOGGLES, isRouteEnabled, mergeFeatureToggles } from './utils/featureSettings';
 import { hasPageAccess, getDefaultPageForRole } from './utils/rolePermissions';
 
@@ -86,6 +87,7 @@ const PAGES = {
   abcAnalysis: ABCAnalysis,
   websiteIntegration: WebsiteIntegration,
   aiInventory: AIInventoryDashboard,
+  fulfillmentCenter: FulfillmentCenter,
 };
 
 // Keyboard shortcuts: Alt+1..9 for navigation

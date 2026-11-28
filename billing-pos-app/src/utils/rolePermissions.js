@@ -64,6 +64,7 @@ export const PAGES = {
   
   // Special Pages
   CUSTOMER_DISPLAY: 'customer-display',
+  FULFILLMENT_CENTER: 'fulfillmentCenter',
 };
 
 /**
@@ -78,8 +79,7 @@ const ROLE_PERMISSIONS = {
     PAGES.POS,           // ✓ POS Billing - PRIMARY FUNCTION
     PAGES.INVOICES,      // ✓ Invoices - View/Print invoices
     // CASHIER HAS NO OTHER PERMISSIONS - STRICT SECURITY
-  ],
-  
+  ],  
   [ROLES.STAFF]: [
     // Core Operations
     PAGES.DASHBOARD,
@@ -114,6 +114,9 @@ const ROLE_PERMISSIONS = {
     // Purchases (Limited)
     PAGES.PURCHASES,
     PAGES.SUPPLIERS,
+    
+    // Fulfillment
+    PAGES.FULFILLMENT_CENTER,
     
     // NO ACCESS TO:
     // - Staff Management (can't manage other staff)

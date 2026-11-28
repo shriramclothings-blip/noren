@@ -9,6 +9,7 @@ import {
   Brain, Flame, TrendingUp, Heart, RotateCcw, ArrowRightLeft, Activity,
   ClipboardList, Trash2, Shield, Warehouse, Hash,
   Star, Calendar, UserCheck, BarChart2, Wallet, Zap,
+  PackageCheck,
 } from 'lucide-react';
 import { DEFAULT_FEATURE_TOGGLES, isRouteEnabled, mergeFeatureToggles } from '../utils/featureSettings';
 import { hasPageAccess } from '../utils/rolePermissions';
@@ -19,6 +20,7 @@ const NAV = [
   { key: 'storeHealth',    label: 'Store Health',           icon: Heart, group: null },
   { key: 'pos',            label: 'POS / Billing',          icon: ShoppingCart, group: 'Operations' },
   { key: 'invoices',       label: 'Invoices',               icon: Receipt, group: null },
+  { key: 'fulfillmentCenter', label: 'Fulfillment Center',  icon: PackageCheck, group: null },
   // ── Inventory ──
   { key: 'inventory',      label: 'Inventory',              icon: Package, group: 'Inventory' },
   { key: 'batchTracking',  label: 'Batch Tracking',         icon: Hash, group: null },
