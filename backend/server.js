@@ -652,6 +652,27 @@ httpServer.listen(PORT, '0.0.0.0', () => {
     } catch (err) {
       console.error('WhatsApp migration error:', err.message);
     }
+  }, 5000);
+
+  // Auto-setup invoice system AFTER WhatsApp migration
+  setTimeout(() => {
+    try {
+      if (dbInitialized) {
+        const { autoSetup } = require('./auto-setup-invoice-system');
+        autoSetup().catch(err => {
+          console.error('⚠️ Invoice system auto-setup failed (non-fatal):', err.message);
+        });
+      } else {
+        console.warn('⚠️  Invoice system setup skipped - database not available');
+      }
+    } catch (err) {
+      console.error('Invoice system setup error:', err.message);
+    }
+  }, 8000); // Run 8 seconds after server start
+      }
+    } catch (err) {
+      console.error('WhatsApp migration error:', err.message);
+    }
   }, 5000); // Wait 5 seconds after server starts
 
   // Start database sync scheduler (automatic synchronization)

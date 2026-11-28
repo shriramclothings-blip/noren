@@ -263,43 +263,37 @@ const placeOrder = async (req, res) => {
     });
 
     // ✨ AUTOMATIC INVOICE DELIVERY - Generate and send invoice via email & WhatsApp
+    // Invoice system auto-setup ensures columns exist on server startup
     // Step 1: Wait for database trigger to complete (invoice_number generation)
     // Step 2: Generate invoice PDF and token
     // Step 3: Send via email & WhatsApp
     setTimeout(async () => {
       try {
-        // Import invoice controller functions
         const { generateAndSaveInvoice } = require('../controllers/invoiceController');
+        const { sendInvoiceAutomatically } = require('../services/automaticInvoiceDelivery');
         
-        // Step 1: Generate invoice PDF and save token to database
+        // Generate invoice PDF and save token
         console.log(`📄 Generating invoice for order ${orderId}...`);
         const invoiceGenerated = await generateAndSaveInvoice(order.id);
         
         if (!invoiceGenerated.success) {
-          // If invoice system not setup yet, just log warning and continue
-          if (invoiceGenerated.needsSetup) {
-            console.log(`⚠️ Invoice system not setup yet for order ${orderId}. Order placed successfully.`);
-            console.log(`   Run this on server: node backend/complete-invoice-setup-production.js`);
-            return;
-          }
           console.error(`❌ Invoice generation failed for order ${orderId}:`, invoiceGenerated.error);
           return;
         }
         
         console.log(`✅ Invoice generated: ${invoiceGenerated.invoiceNumber}`);
         
-        // Step 2: Now send the invoice
+        // Send invoice via email & WhatsApp
         console.log(`📧 Sending invoice for order ${orderId}...`);
-        const { sendInvoiceAutomatically } = require('../services/automaticInvoiceDelivery');
         const deliveryResult = await sendInvoiceAutomatically(order.id, req.user.id);
         
         if (deliveryResult.success) {
-          console.log(`✅ Invoice auto-sent for order ${orderId}:`, deliveryResult.results);
+          console.log(`✅ Invoice sent for order ${orderId}:`, deliveryResult.results);
         } else {
-          console.log(`⚠️ Invoice auto-send skipped for order ${orderId}:`, deliveryResult.error);
+          console.log(`⚠️ Invoice send failed for order ${orderId}:`, deliveryResult.error);
         }
       } catch (err) {
-        console.error(`❌ Invoice generation/delivery failed for order ${orderId}:`, err.message);
+        console.error(`❌ Invoice error for order ${orderId}:`, err.message);
       }
     }, 5000); // 5 second delay to ensure trigger completes
 
