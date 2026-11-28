@@ -202,6 +202,7 @@ const generateInvoicePDF = async (orderId) => {
   
   // Add payment details based on status
   if (order.payment_status === 'paid' && order.payment_method !== 'cod') {
+    // Online payment completed
     yPos += 12;
     doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#27AE60').text(` PAID`, { align: 'right' });
     
@@ -212,12 +213,19 @@ const generateInvoicePDF = async (orderId) => {
       yPos += 10;
     }
   } else if (order.payment_status === 'paid' && order.payment_method === 'cod') {
+    // COD payment received
     yPos += 12;
     doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#27AE60').text(` PAID ON DELIVERY`, { align: 'right' });
+  } else if (order.payment_status === 'pending' && order.payment_method === 'cod') {
+    // COD order - payment not yet received
+    yPos += 12;
+    doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#E74C3C').text(` PAYMENT PENDING`, { align: 'right' });
   } else if (order.payment_status === 'unpaid') {
+    // Explicitly unpaid
     yPos += 12;
     doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#E74C3C').text(` UNPAID`, { align: 'right' });
   } else {
+    // Other pending statuses
     yPos += 12;
     doc.font('Helvetica').fillColor('#666666').text(`Status:`, 450, yPos, { continued: true }).font('Helvetica-Bold').fillColor('#F39C12').text(` PENDING`, { align: 'right' });
   }
@@ -322,10 +330,22 @@ const generateInvoicePDF = async (orderId) => {
   // ════════════════════════════════════════════════════════════════════════════
   
   yPos += 30;
-  const statusText = order.payment_status === 'paid' ? 'PAID' : 
-                     order.payment_status === 'unpaid' ? 'UNPAID' : 'PENDING';
-  const statusColor = order.payment_status === 'paid' ? '#27AE60' : 
-                      order.payment_status === 'unpaid' ? '#E74C3C' : '#F39C12';
+  // Determine status text and color based on payment method and status
+  let statusText, statusColor;
+  
+  if (order.payment_status === 'paid') {
+    statusText = 'PAID';
+    statusColor = '#27AE60'; // Green
+  } else if (order.payment_status === 'pending' && order.payment_method === 'cod') {
+    statusText = 'PAYMENT PENDING';
+    statusColor = '#E74C3C'; // Red for COD pending
+  } else if (order.payment_status === 'unpaid') {
+    statusText = 'UNPAID';
+    statusColor = '#E74C3C'; // Red
+  } else {
+    statusText = 'PENDING';
+    statusColor = '#F39C12'; // Orange
+  }
   
   doc.fontSize(10).font('Helvetica-Bold').fillColor(statusColor);
   doc.text(`Payment Status: ${statusText}`, 400, yPos);
