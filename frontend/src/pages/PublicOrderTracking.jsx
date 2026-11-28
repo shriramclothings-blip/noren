@@ -65,12 +65,16 @@ export default function PublicOrderTracking() {
     else setRefreshing(true);
     setError(null);
     try {
-      const res = await fetch(`${API_BASE}/track/${token}`);
+      // token from useParams is the clean path segment — query params are ignored
+      const cleanToken = token.split('?')[0]; // extra safety
+      const res = await fetch(`${API_BASE}/track/${cleanToken}`, {
+        headers: { 'Content-Type': 'application/json' },
+      });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.message || 'Not found');
+      if (!res.ok) throw new Error(json.message || 'Tracking link not found');
       setData(json);
     } catch (e) {
-      setError(e.message);
+      setError(e.message || 'Failed to load order. Please try again.');
     } finally {
       setLoading(false);
       setRefreshing(false);

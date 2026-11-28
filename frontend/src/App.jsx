@@ -90,6 +90,9 @@ export default function App() {
               </ProtectedRoute>
             } />
 
+            {/* Public order tracking — standalone, no navbar/footer, NO login required */}
+            <Route path="/order-track/:token" element={<PublicOrderTracking />} />
+
             {/* Public + user routes with layout */}
             <Route path="/*" element={
               <Layout>
@@ -112,8 +115,6 @@ export default function App() {
                   <Route path="/contact" element={<Contact />} />
                   <Route path="/track-query" element={<TrackQuery />} />
                   <Route path="/track-order/:id" element={<ProtectedRoute><TrackOrder /></ProtectedRoute>} />
-                  {/* Public order tracking — no login required, token-based */}
-                  <Route path="/order-track/:token" element={<PublicOrderTracking />} />
                   <Route path="/privacy" element={<PrivacyPolicy />} />
                   <Route path="/terms" element={<TermsConditions />} />
                   <Route path="/refund" element={<RefundPolicy />} />
