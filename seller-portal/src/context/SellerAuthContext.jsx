@@ -9,9 +9,10 @@ const USER_KEY  = 'seller_user';
 export function SellerAuthProvider({ children }) {
   const [user,    setUser]         = useState(() => { try { return JSON.parse(localStorage.getItem(USER_KEY)); } catch { return null; } });
   const [profile, setProfile]      = useState(null);
-  // profileLoading: true = fetch in progress, false = done (profile may be null if no seller account)
-  const [profileLoading, setProfileLoading] = useState(false);
-  // profileError: null = no error, 'loading' = in progress, 'error' = API error, 'none' = no profile yet
+  // profileLoading starts true when a token exists so SellerProtectedRoute
+  // waits for the initial fetch before deciding where to send the user.
+  const [profileLoading, setProfileLoading] = useState(() => !!localStorage.getItem(TOKEN_KEY));
+  // profileError: null = not yet fetched / idle, 'error' = API error, 'none' = no profile yet
   const [profileError, setProfileError] = useState(null);
   const [loading, setLoading]      = useState(true); // auth loading
 
@@ -42,6 +43,7 @@ export function SellerAuthProvider({ children }) {
     const token = localStorage.getItem(TOKEN_KEY);
     if (!token) { 
       setLoading(false);
+      setProfileLoading(false); // no token → nothing to fetch
       return;
     }
 
