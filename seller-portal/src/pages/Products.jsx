@@ -92,17 +92,37 @@ function RemoveModal({ product, onClose, onSuccess }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // Live products cannot be self-removed — seller must contact support
+  if (isLive) {
+    return (
+      <Overlay onClose={onClose}>
+        <div style={{ maxWidth: 440, width: '100%' }}>
+          <ModalHeader title="Remove Live Product" onClose={onClose} />
+          <div style={{
+            padding: '14px 16px', borderRadius: 10,
+            background: '#fffbeb', border: '1px solid #fde68a',
+            marginBottom: 16, display: 'flex', gap: 10, alignItems: 'flex-start',
+          }}>
+            <AlertCircle size={16} color="#f59e0b" style={{ flexShrink: 0, marginTop: 1 }} />
+            <p style={{ margin: 0, fontSize: 13, color: '#92400e', lineHeight: 1.6 }}>
+              Live products cannot be self-removed. Please contact <strong>NOREN Support</strong> at{' '}
+              <a href="mailto:supportnoren1@gmail.com" style={{ color: '#c9a96e' }}>supportnoren1@gmail.com</a>{' '}
+              with your product ID <strong>#{product.id}</strong> to request removal.
+            </p>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <Btn variant="outline" onClick={onClose}>Close</Btn>
+          </div>
+        </div>
+      </Overlay>
+    );
+  }
+
   const confirm = async () => {
-    if (isLive && !reason.trim()) return;
     setBusy(true);
     try {
-      if (isLive) {
-        await api.post(`/seller/products/${product.id}/remove`, { reason });
-        toast.success('Removal request submitted. Admin will review.');
-      } else {
-        await api.delete(`/seller/products/${product.id}`);
-        toast.success('Product deleted.');
-      }
+      await api.delete(`/seller/products/${product.id}`);
+      toast.success('Product deleted.');
       onSuccess();
     } catch (e) {
       toast.error(e.response?.data?.message || 'Failed');
@@ -115,36 +135,20 @@ function RemoveModal({ product, onClose, onSuccess }) {
     <Overlay onClose={onClose}>
       <div style={{ maxWidth: 440, width: '100%' }}>
         <ModalHeader
-          title={isLive ? 'Request Removal' : 'Delete Product'}
+          title="Delete Product"
           onClose={onClose}
         />
         <p style={{ margin: '0 0 16px', fontSize: 14, color: '#6b7280', lineHeight: 1.6 }}>
-          {isLive
-            ? 'This product is live. Removal requires admin approval. Please state the reason.'
-            : `Delete "${product.title}"? This cannot be undone.`}
+          Delete "{product.title}"? This cannot be undone.
         </p>
-        {isLive && (
-          <textarea
-            autoFocus
-            placeholder="Reason for removal (required)"
-            value={reason}
-            onChange={e => setReason(e.target.value)}
-            rows={3}
-            style={{
-              width: '100%', padding: 12, border: '1px solid #e5e7eb',
-              borderRadius: 8, fontSize: 14, resize: 'vertical',
-              marginBottom: 16, fontFamily: 'inherit', boxSizing: 'border-box',
-            }}
-          />
-        )}
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
           <Btn variant="outline" onClick={onClose}>Cancel</Btn>
           <Btn
             variant="danger"
             onClick={confirm}
-            disabled={busy || (isLive && !reason.trim())}
+            disabled={busy}
           >
-            {busy ? 'Please wait…' : isLive ? 'Submit Request' : 'Delete'}
+            {busy ? 'Please wait…' : 'Delete'}
           </Btn>
         </div>
       </div>

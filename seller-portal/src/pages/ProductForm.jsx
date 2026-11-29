@@ -15,10 +15,9 @@ const validatePrice = (price) => {
   return !isNaN(p) && p > 0;
 };
 
-const validateDiscount = (discount, price) => {
+const validateDiscount = (discount) => {
   const d = parseFloat(discount);
-  const p = parseFloat(price);
-  return !isNaN(d) && d >= 0 && d <= 90 && d < p; // discount must be less than price
+  return !isNaN(d) && d >= 0 && d <= 90;
 };
 
 const validateStock = (stock) => {
@@ -133,8 +132,8 @@ export default function ProductForm() {
       toast.error('Price must be a number greater than 0 (e.g., 999)');
       return null;
     }
-    if (form.discount_percent && !validateDiscount(form.discount_percent, form.price)) {
-      toast.error('Discount must be 0-90% and less than the product price');
+    if (form.discount_percent && !validateDiscount(form.discount_percent)) {
+      toast.error('Discount must be between 0% and 90%');
       return null;
     }
     if (images.length === 0 && existingImages.length === 0) {

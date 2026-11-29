@@ -256,7 +256,7 @@ const createSellerProduct = async (req, res) => {
   try {
     const sp = await pool.query('SELECT id,status FROM src_seller_profiles WHERE user_id=$1', [req.user.id]);
     if (!sp.rows.length) return res.status(403).json({ message: 'Seller profile not found' });
-    if (sp.rows[0].status === 'pending') return res.status(403).json({ message: 'Your seller account is pending approval' });
+    // Pending sellers can create draft products (they just won't go live until approved)
     if (sp.rows[0].status === 'suspended' || sp.rows[0].status === 'banned' || sp.rows[0].status === 'rejected')
       return res.status(403).json({ message: `Your seller account is ${sp.rows[0].status}` });
 
