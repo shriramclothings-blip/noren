@@ -207,7 +207,7 @@ export default function Onboarding() {
                 <input value={form.gst_number} onChange={e => set('gst_number', e.target.value)} placeholder="22AAAAA0000A1Z5" style={inp} />
               </div>
               <div>
-                <Lbl>PAN Number</Lbl>
+                <Lbl>PAN Number <span style={{ fontWeight: 400, color: '#9ca3af', fontSize: 11 }}>(Optional)</span></Lbl>
                 <input value={form.pan_number} onChange={e => set('pan_number', e.target.value)} placeholder="AAAAA0000A" style={inp} />
               </div>
               <div>
