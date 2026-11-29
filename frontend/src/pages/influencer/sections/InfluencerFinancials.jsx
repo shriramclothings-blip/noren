@@ -752,11 +752,10 @@ export default function InfluencerFinancials() {
 
   useEffect(() => { load(); }, [load]);
 
-  const earned      = Number(dashboard?.total_commission || 0);
-  const paidOut     = Number(dashboard?.paid_payout     || 0);
-  const pendingReqs = requests.filter(r => ['pending','approved','processing'].includes(r.status))
-                              .reduce((s,r) => s + Number(r.amount), 0);
-  const available   = Math.max(0, earned - paidOut - pendingReqs);
+  const earned      = Number(dashboard?.approved_commission || 0);
+  const paidOut     = Number(dashboard?.total_paid_out || 0);
+  const pendingWithdrawals = Number(dashboard?.pending_withdrawal || 0);
+  const available   = Number(dashboard?.available_balance || 0);
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:20 }}>
@@ -769,10 +768,10 @@ export default function InfluencerFinancials() {
       {/* Summary cards */}
       <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))', gap:12 }}>
         {[
-          { label:'Total Earned',       value:fmtINR(earned),    sub:'Approved commissions', color:'#1a1a18', bg:'#f9fafb',  br:'#e5e7eb' },
-          { label:'Available',          value:fmtINR(available), sub:'Ready to withdraw',    color:'#15803d', bg:'#f0fdf4',  br:'#86efac' },
-          { label:'In Review',          value:fmtINR(pendingReqs),sub:'Pending requests',   color:'#854d0e', bg:'#fffbf5',  br:'#fde68a' },
-          { label:'Total Paid Out',     value:fmtINR(paidOut),   sub:'Lifetime received',    color:'#1d4ed8', bg:'#eff6ff',  br:'#bfdbfe' },
+          { label:'Approved Commission', value:fmtINR(earned),              sub:'Total earnings',       color:'#1a1a18', bg:'#f9fafb',  br:'#e5e7eb' },
+          { label:'Available Balance',   value:fmtINR(available),          sub:'Ready to withdraw',    color:'#15803d', bg:'#f0fdf4',  br:'#86efac' },
+          { label:'Pending Withdrawal',  value:fmtINR(pendingWithdrawals), sub:'In review',            color:'#854d0e', bg:'#fffbf5',  br:'#fde68a' },
+          { label:'Total Paid Out',      value:fmtINR(paidOut),            sub:'All time withdrawals', color:'#1d4ed8', bg:'#eff6ff',  br:'#bfdbfe' },
         ].map(c => (
           <div key={c.label} style={{ background:c.bg, border:`1px solid ${c.br}`, borderRadius:14, padding:'16px 18px' }}>
             <div style={{ fontSize:10, fontWeight:700, textTransform:'uppercase', letterSpacing:'0.08em', color:c.color, marginBottom:5, opacity:0.8 }}>{c.label}</div>
@@ -805,7 +804,7 @@ export default function InfluencerFinancials() {
               financial={financial}
               earned={earned}
               available={available}
-              pendingReqs={pendingReqs}
+              pendingReqs={pendingWithdrawals}
               paidOut={paidOut}
               requests={requests}
               onRequestWithdraw={() => setActiveTab('withdraw')}

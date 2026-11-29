@@ -74,11 +74,23 @@ export default function InfluencerHome({ profile }) {
             <Card label="Approved Commission" value={fmtINR(data.approved_commission)}  icon={CheckCircle}   color='#15803d' />
           </div>
 
-          {/* Payout summary */}
-          <div style={{ background:'#fffbf5', border:'1px solid #fde68a', borderRadius:14, padding:'16px 20px', display:'flex', gap:20, flexWrap:'wrap' }}>
-            <div><div style={{ fontSize:11, color:'#92400e', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.07em' }}>Paid Out</div><div style={{ fontSize:22, fontWeight:800, color:'#92400e' }}>{fmtINR(data.paid_payout)}</div></div>
-            <div style={{ width:1, background:'#fde68a' }} />
-            <div><div style={{ fontSize:11, color:'#854d0e', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.07em' }}>Pending Payout</div><div style={{ fontSize:22, fontWeight:800, color:'#854d0e' }}>{fmtINR(data.pending_payout)}</div></div>
+          {/* Balance & Payout summary */}
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(200px,1fr))', gap:12 }}>
+            <div style={{ background:'#f0fdf4', border:'1px solid #bbf7d0', borderRadius:14, padding:'16px 20px' }}>
+              <div style={{ fontSize:11, color:'#15803d', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.07em' }}>Available Balance</div>
+              <div style={{ fontSize:26, fontWeight:800, color:'#15803d', marginTop:4 }}>{fmtINR(data.available_balance || 0)}</div>
+              <div style={{ fontSize:11, color:'#16a34a', marginTop:2 }}>Ready to withdraw</div>
+            </div>
+            <div style={{ background:'#fffbf5', border:'1px solid #fde68a', borderRadius:14, padding:'16px 20px' }}>
+              <div style={{ fontSize:11, color:'#92400e', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.07em' }}>Total Paid Out</div>
+              <div style={{ fontSize:26, fontWeight:800, color:'#92400e', marginTop:4 }}>{fmtINR(data.total_paid_out || 0)}</div>
+              <div style={{ fontSize:11, color:'#a16207', marginTop:2 }}>All time withdrawals</div>
+            </div>
+            <div style={{ background:'#fef3c7', border:'1px solid #fde68a', borderRadius:14, padding:'16px 20px' }}>
+              <div style={{ fontSize:11, color:'#854d0e', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.07em' }}>Pending Withdrawal</div>
+              <div style={{ fontSize:26, fontWeight:800, color:'#854d0e', marginTop:4 }}>{fmtINR(data.pending_withdrawal || 0)}</div>
+              <div style={{ fontSize:11, color:'#92400e', marginTop:2 }}>Awaiting approval</div>
+            </div>
           </div>
 
           {/* Mini chart */}
