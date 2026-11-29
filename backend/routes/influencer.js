@@ -16,6 +16,37 @@ const infPhotoStorage = new CloudinaryStorage({
 });
 const upload = multer({ storage: infPhotoStorage, limits: { fileSize: 5 * 1024 * 1024 } });
 
+// Separate storage for UPI QR codes — no transformation, lossless quality
+const upiQrStorage = new CloudinaryStorage({
+  cloudinary,
+  params: {
+    folder: 'noren/influencer-upi-qr',
+    allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
+    // No crop/resize — QR codes must stay pixel-perfect
+    transformation: [{ quality: 'auto:best', fetch_format: 'png' }],
+  },
+});
+const uploadQr = multer({ storage: upiQrStorage, limits: { fileSize: 5 * 1024 * 1024 } });
+
+// Wraps multer middleware so errors return clean JSON instead of HTML
+function withUpload(multerMiddleware) {
+  return (req, res, next) => {
+    multerMiddleware(req, res, (err) => {
+      if (!err) return next();
+      // MulterError (file too large, unexpected field, etc.)
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({ message: 'File too large. Maximum size is 5 MB.' });
+      }
+      if (err.code === 'LIMIT_UNEXPECTED_FILE') {
+        return res.status(400).json({ message: 'Unexpected file field.' });
+      }
+      // Cloudinary / network error
+      console.error('Upload middleware error:', err.message);
+      return res.status(502).json({ message: 'Image upload service unavailable. Please try again.' });
+    });
+  };
+}
+
 // ── PUBLIC: tracking redirect ─────────────────────────────────────────────
 // Mounted in server.js as GET /inf/r/:refCode (no /api prefix)
 
@@ -33,10 +64,10 @@ router.get('/admin/export', auth, requirePermission('reports.export'), ctrl.expo
 router.get('/admin/audit-logs', auth, requirePermission('influencer.view'), ctrl.listAuditLogs);
 
 // Influencers
-router.post  ('/admin/influencers',     auth, requirePermission('influencer.create'), upload.single('profile_photo'), ctrl.createInfluencer);
+router.post  ('/admin/influencers',     auth, requirePermission('influencer.create'), withUpload(upload.single('profile_photo')), ctrl.createInfluencer);
 router.get   ('/admin/influencers',     auth, requirePermission('influencer.view'),   ctrl.listInfluencers);
 router.get   ('/admin/influencers/:id', auth, requirePermission('influencer.view'),   ctrl.getInfluencer);
-router.put   ('/admin/influencers/:id', auth, requirePermission('influencer.update'), upload.single('profile_photo'), ctrl.updateInfluencer);
+router.put   ('/admin/influencers/:id', auth, requirePermission('influencer.update'), withUpload(upload.single('profile_photo')), ctrl.updateInfluencer);
 router.delete('/admin/influencers/:id',       auth, requirePermission('influencer.disable'),  ctrl.deleteInfluencer);
 router.delete('/admin/influencers/:id/hard',  auth, requireRole('super_admin'),                ctrl.hardDeleteInfluencer);
 router.get   ('/admin/influencers/:id/analytics', auth, requirePermission('influencer.view'), ctrl.getInfluencerAnalytics);
@@ -87,7 +118,7 @@ router.get('/me/notifications',    ...requireInfluencer, ctrl.getMyNotifications
 // Financial details & withdrawal
 router.get  ('/me/financial',            ...requireInfluencer, ctrl.getMyFinancialDetails);
 router.put  ('/me/financial',            ...requireInfluencer, ctrl.updateMyFinancialDetails);
-router.post ('/me/upi-qr',              ...requireInfluencer, upload.single('upi_qr'), ctrl.uploadUpiQr);
+router.post ('/me/upi-qr',              ...requireInfluencer, withUpload(uploadQr.single('upi_qr')), ctrl.uploadUpiQr);
 router.post ('/me/withdrawal-request',  ...requireInfluencer, ctrl.requestWithdrawal);
 router.get  ('/me/withdrawal-requests', ...requireInfluencer, ctrl.getMyWithdrawalRequests);
 
