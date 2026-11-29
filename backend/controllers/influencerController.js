@@ -1686,7 +1686,7 @@ const getMyFinancialDetails = async (req, res) => {
   try {
     const infId = req.influencerProfile.id;
     const { rows } = await pool.query(
-      `SELECT payment_method, payment_details, tax_info, upi_qr_url FROM src_influencers WHERE id = $1`,
+      `SELECT payment_method, payment_details, tax_info, upi_qr_url FROM src_inf_profiles WHERE id = $1`,
       [infId]
     );
     if (!rows.length) return res.status(404).json({ message: 'Not found' });
@@ -1715,7 +1715,7 @@ const updateMyFinancialDetails = async (req, res) => {
     }
 
     await pool.query(
-      `UPDATE src_influencers SET payment_method=$1, payment_details=$2, tax_info=$3, updated_at=NOW() WHERE id=$4`,
+      `UPDATE src_inf_profiles SET payment_method=$1, payment_details=$2, tax_info=$3, updated_at=NOW() WHERE id=$4`,
       [payment_method || null, JSON.stringify(payment_details), JSON.stringify(tax_info), infId]
     );
 
@@ -1735,7 +1735,7 @@ const uploadUpiQr = async (req, res) => {
     if (!req.file || !req.file.path) return res.status(400).json({ message: 'No QR image uploaded' });
     const qrUrl = req.file.path;
     await pool.query(
-      `UPDATE src_influencers SET upi_qr_url=$1, updated_at=NOW() WHERE id=$2`,
+      `UPDATE src_inf_profiles SET upi_qr_url=$1, updated_at=NOW() WHERE id=$2`,
       [qrUrl, infId]
     );
     await infAudit(pool, req.user.id, req.user.role, 'upi_qr_uploaded', 'influencer', infId,
@@ -1830,7 +1830,7 @@ const adminListWithdrawals = async (req, res) => {
     const { rows } = await pool.query(
       `SELECT wr.*, i.display_name, i.username, i.email, i.upi_qr_url
        FROM src_inf_withdrawal_requests wr
-       JOIN src_influencers i ON i.id = wr.influencer_id
+       JOIN src_inf_profiles i ON i.id = wr.influencer_id
        ${whereClause}
        ORDER BY wr.created_at DESC
        LIMIT $${params.length - 1} OFFSET $${params.length}`,

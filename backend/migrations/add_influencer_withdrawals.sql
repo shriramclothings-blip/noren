@@ -1,10 +1,10 @@
--- Add upi_qr_url to src_influencers (stores Cloudinary URL of uploaded QR image)
-ALTER TABLE src_influencers ADD COLUMN IF NOT EXISTS upi_qr_url TEXT;
+-- Add upi_qr_url to src_inf_profiles (stores Cloudinary URL of uploaded QR image)
+ALTER TABLE src_inf_profiles ADD COLUMN IF NOT EXISTS upi_qr_url TEXT;
 
 -- Influencer withdrawal requests table
 CREATE TABLE IF NOT EXISTS src_inf_withdrawal_requests (
   id               SERIAL PRIMARY KEY,
-  influencer_id    INTEGER NOT NULL REFERENCES src_influencers(id) ON DELETE CASCADE,
+  influencer_id    INTEGER NOT NULL REFERENCES src_inf_profiles(id) ON DELETE CASCADE,
   amount           NUMERIC(12,2) NOT NULL CHECK (amount > 0),
   payment_method   VARCHAR(50),
   payment_details  JSONB    NOT NULL DEFAULT '{}',
