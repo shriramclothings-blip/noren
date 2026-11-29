@@ -561,7 +561,7 @@ function WithdrawTab({ financial, available, onSuccess }) {
     const amt = Number(amount);
     if (!amt || amt <= 0)         return toast.error('Enter a valid amount');
     if (amt < 100)                return toast.error('Minimum withdrawal is ₹100');
-    if (amt > available)          return toast.error(`Maximum available: ${fmtINR(available)}`);
+    if (amt > available)          return toast.error(`Maximum withdrawable: ${fmtINR(available)}`);
     setLoading(true);
     try {
       await api.post('/influencer/me/withdrawal-request', {
@@ -581,7 +581,7 @@ function WithdrawTab({ financial, available, onSuccess }) {
     <div style={{ display:'flex', flexDirection:'column', gap:16 }}>
       {/* Balance card */}
       <div style={{ background:'linear-gradient(135deg,#0f172a,#1e3a5f)', borderRadius:16, padding:'24px 24px 20px' }}>
-        <div style={{ fontSize:12, color:'rgba(255,255,255,0.5)', fontWeight:600, textTransform:'uppercase', letterSpacing:'0.08em', marginBottom:6 }}>Available Balance</div>
+        <div style={{ fontSize:12, color:'rgba(255,255,255,0.5)', fontWeight:600, textTransform:'uppercase', letterSpacing:'0.08em', marginBottom:6 }}>Withdrawable Balance</div>
         <div style={{ fontSize:36, fontWeight:900, color:'#c9a96e', lineHeight:1 }}>{fmtINR(available)}</div>
         {methodInfo && (
           <div style={{ marginTop:12, display:'flex', alignItems:'center', gap:8 }}>
@@ -756,6 +756,7 @@ export default function InfluencerFinancials() {
   const paidOut     = Number(dashboard?.total_paid_out || 0);
   const pendingWithdrawals = Number(dashboard?.pending_withdrawal || 0);
   const available   = Number(dashboard?.available_balance || 0);
+  const withdrawable = Math.max(0, available - pendingWithdrawals);
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:20 }}>
@@ -803,7 +804,7 @@ export default function InfluencerFinancials() {
             <OverviewTab
               financial={financial}
               earned={earned}
-              available={available}
+              available={withdrawable}
               pendingReqs={pendingWithdrawals}
               paidOut={paidOut}
               requests={requests}
@@ -825,7 +826,7 @@ export default function InfluencerFinancials() {
           {activeTab === 'withdraw' && (
             <WithdrawTab
               financial={financial}
-              available={available}
+              available={withdrawable}
               onSuccess={load}
             />
           )}

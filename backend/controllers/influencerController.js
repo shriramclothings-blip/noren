@@ -1727,7 +1727,7 @@ const getMyFinancialDetails = async (req, res) => {
     const approvedCommission = parseFloat(balance.approved_commission) || 0;
     const totalPaidOut = (parseFloat(balance.old_paid_out) || 0) + (parseFloat(balance.new_paid_out) || 0);
     const pendingWithdrawals = parseFloat(balance.pending_withdrawals) || 0;
-    const availableBalance = Math.max(0, approvedCommission - totalPaidOut - pendingWithdrawals);
+    const availableBalance = Math.max(0, approvedCommission - totalPaidOut);
 
     res.json({
       payment_method: profile.payment_method || '',
@@ -1739,6 +1739,7 @@ const getMyFinancialDetails = async (req, res) => {
         total_paid_out: totalPaidOut,
         pending_withdrawals: pendingWithdrawals,
         available_balance: availableBalance,
+        withdrawable_balance: Math.max(0, availableBalance - pendingWithdrawals),
       }
     });
   } catch (err) {
@@ -1822,7 +1823,12 @@ const requestWithdrawal = async (req, res) => {
     const withdrawable = available - pendingAmt;
 
     if (Number(amount) > withdrawable) {
-      return res.status(400).json({ message: `Insufficient balance. Available: ₹${withdrawable.toFixed(2)}` });
+      return res.status(400).json({ 
+        message: `Insufficient balance. You can withdraw up to ₹${withdrawable.toFixed(2)} (₹${available.toFixed(2)} available minus ₹${pendingAmt.toFixed(2)} pending)`,
+        available_balance: available,
+        pending_withdrawals: pendingAmt,
+        withdrawable_balance: withdrawable
+      });
     }
 
     const { rows } = await pool.query(
