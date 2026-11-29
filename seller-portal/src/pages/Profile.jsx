@@ -31,7 +31,7 @@ export default function Profile() {
     brand_name: profile?.brand_name || '',
     business_type: profile?.business_type || 'individual',
     gst_number: profile?.gst_number || '',
-    pan_number: profile?.pan_number || '',
+    pan_number: '',
     description: profile?.description || '',
     pickup_address: profile?.pickup_address || '',
     pickup_city: profile?.pickup_city || '',
@@ -132,10 +132,6 @@ export default function Profile() {
               <select value={form.business_type} onChange={e => set('business_type', e.target.value)} style={inp}>
                 {[['individual','Individual'],['sole_proprietor','Sole Proprietor'],['partnership','Partnership'],['pvt_ltd','Private Limited'],['llp','LLP'],['other','Other']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
               </select>
-            </div>
-            <div>
-              <Lbl>PAN Number <span style={{ fontWeight: 400, color: '#9ca3af', fontSize: 11 }}>(Optional)</span></Lbl>
-                <input value={form.pan_number} onChange={e => set('pan_number', e.target.value)} placeholder="AAAAA0000A" style={inp} />
             </div>
             <div>
               <Lbl>Website URL</Lbl>

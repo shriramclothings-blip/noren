@@ -15,11 +15,6 @@ const Lbl = ({ children, required }) => (
 const STEPS = ['Business Info', 'Address', 'Bank Details'];
 
 // Validation utilities for Indian business documents
-const validatePAN = (pan) => {
-  if (!pan) return true; // optional
-  // PAN format: 5 letters, 4 digits, 1 letter = 10 chars
-  return /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(pan.toUpperCase().trim());
-};
 
 const validatePincode = (pincode) => {
   // Indian pincode: exactly 6 digits
@@ -51,7 +46,7 @@ export default function Onboarding() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     brand_name: '', business_type: 'individual', description: '',
-    gst_number: '', pan_number: '',
+    gst_number: '',
     pickup_address: '', pickup_city: '', pickup_state: '', pickup_pincode: '',
     bank_account_name: '', bank_account_number: '', bank_ifsc: '', bank_name: '',
   });
@@ -71,10 +66,6 @@ export default function Onboarding() {
       }
       if (form.brand_name.trim().length < 3) {
         toast.error('Brand name must be at least 3 characters');
-        return false;
-      }
-      if (form.pan_number && !validatePAN(form.pan_number)) {
-        toast.error('PAN format invalid (e.g., AAAAA0000A)');
         return false;
       }
       return true;
@@ -191,10 +182,6 @@ export default function Onboarding() {
                 <select value={form.business_type} onChange={e => set('business_type', e.target.value)} style={inp}>
                   {[['individual','Individual'],['sole_proprietor','Sole Proprietor'],['partnership','Partnership'],['pvt_ltd','Private Limited'],['llp','LLP'],['other','Other']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
-              </div>
-              <div>
-                <Lbl>PAN Number <span style={{ fontWeight: 400, color: '#9ca3af', fontSize: 11 }}>(Optional)</span></Lbl>
-                <input value={form.pan_number} onChange={e => set('pan_number', e.target.value)} placeholder="AAAAA0000A" style={inp} />
               </div>
               <div>
                 <Lbl>About Your Store</Lbl>
