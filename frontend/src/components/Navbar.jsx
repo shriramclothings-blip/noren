@@ -366,6 +366,13 @@ export default function Navbar() {
                           onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
                           <LayoutDashboard size={13} color="#c9a96e" />Admin Panel</Link>
                       )}
+                      {user.role === 'influencer' && (
+                        <Link to="/influencer/dashboard" onClick={() => setDropOpen(false)}
+                          style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', fontSize: 13, color: '#c9a96e', fontWeight: 600, textDecoration: 'none', borderBottom: '1px solid #f2ede6' }}
+                          onMouseEnter={e => e.currentTarget.style.background = '#f5f0e8'}
+                          onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                          <LayoutDashboard size={13} color="#c9a96e" />Influencer Panel</Link>
+                      )}
                       <button onClick={() => { logout(); navigate('/'); setDropOpen(false); }}
                         style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '12px 14px', fontSize: 13, color: '#991b1b', background: 'none', border: 'none', cursor: 'pointer' }}
                         onMouseEnter={e => e.currentTarget.style.background = '#fef2f2'}
@@ -486,6 +493,12 @@ export default function Navbar() {
                     <Link to="/admin" onClick={() => setMenuOpen(false)}
                       style={{ display: 'block', padding: '12px 0', fontSize: 14, color: '#c9a96e', fontWeight: 700, textDecoration: 'none', borderBottom: '1px solid #f2ede6' }}>
                       Admin Panel
+                    </Link>
+                  )}
+                  {user.role === 'influencer' && (
+                    <Link to="/influencer/dashboard" onClick={() => setMenuOpen(false)}
+                      style={{ display: 'block', padding: '12px 0', fontSize: 14, color: '#c9a96e', fontWeight: 700, textDecoration: 'none', borderBottom: '1px solid #f2ede6' }}>
+                      Influencer Panel
                     </Link>
                   )}
                   <button onClick={() => { logout(); navigate('/'); setMenuOpen(false); }}

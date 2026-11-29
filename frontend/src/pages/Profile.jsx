@@ -1,11 +1,12 @@
 ﻿import { useState, useEffect } from 'react';
-import { User, MapPin, Lock, Bell, Plus, Pencil, Trash2, Check, Camera, BellOff, BellRing } from 'lucide-react';
+import { User, MapPin, Lock, Bell, Plus, Pencil, Trash2, Check, Camera, BellOff, BellRing, LayoutDashboard, ExternalLink } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { usePushNotifications } from '../hooks/usePushNotifications';
+import { useNavigate } from 'react-router-dom';
 import api from '../utils/api';
 import toast from 'react-hot-toast';
 
-const TABS = [
+const BASE_TABS = [
   { key: 'Profile',       icon: User },
   { key: 'Addresses',     icon: MapPin },
   { key: 'Password',      icon: Lock },
@@ -87,6 +88,13 @@ function PushToggleCard() {
 
 export default function Profile() {
   const { user, login } = useAuth();
+  const navigate = useNavigate();
+
+  // Dynamically build tabs — influencers get a shortcut to their panel
+  const TABS = user?.role === 'influencer'
+    ? [...BASE_TABS, { key: 'Influencer Panel', icon: LayoutDashboard, isLink: true, href: '/influencer/dashboard' }]
+    : BASE_TABS;
+
   const [tab, setTab] = useState('Profile');
   const [form, setForm] = useState({ name: user?.name || '', phone: user?.phone || '' });
   const [avatar, setAvatar] = useState(null);
@@ -207,18 +215,23 @@ export default function Profile() {
 
         {/*  Tabs  */}
         <div style={{ display: 'flex', gap: 4, background: '#fff', borderRadius: 14, padding: 6, border: '1px solid #f3f4f6', marginBottom: 20, overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-          {TABS.map(({ key, icon: Icon }) => (
-            <button key={key} onClick={() => setTab(key)}
+          {TABS.map(({ key, icon: Icon, isLink, href }) => (
+            <button key={key}
+              onClick={() => {
+                if (isLink) { navigate(href); return; }
+                setTab(key);
+              }}
               style={{
                 flex: '1 0 auto', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                 padding: '10px 12px', borderRadius: 10, border: 'none', cursor: 'pointer',
                 fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', transition: 'all 0.15s',
-                background: tab === key ? '#c9a96e' : 'transparent',
-                color: tab === key ? '#fff' : '#6b7280',
+                background: isLink ? '#0f172a' : tab === key ? '#c9a96e' : 'transparent',
+                color: isLink ? '#c9a96e' : tab === key ? '#fff' : '#6b7280',
                 minWidth: 70, minHeight: 44,
               }}>
               <Icon size={15} />
               <span>{key}</span>
+              {isLink && <ExternalLink size={11} style={{ opacity: 0.7 }} />}
             </button>
           ))}
         </div>
