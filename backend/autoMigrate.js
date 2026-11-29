@@ -98,6 +98,7 @@ async function autoMigrate() {
     const MIGRATIONS = [
       '007_create_email_portal_tables.sql',
       '009_create_pos_integration_tables.sql',
+      'add_influencer_withdrawals.sql',
     ];
 
     for (const m of MIGRATIONS) {
