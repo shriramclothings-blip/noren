@@ -1357,6 +1357,15 @@ const getMyDashboard = async (req, res) => {
     const approvedCommission = parseFloat(convStats.rows[0].approved_commission) || 0;
     const availableBalance = Math.max(0, approvedCommission - totalPaidOut);
 
+    console.log(`[Dashboard] Influencer ${inf.id}:`, {
+      approvedCommission,
+      oldPaidOut,
+      newPaidOut,
+      totalPaidOut,
+      availableBalance,
+      pending_withdrawal: withdrawalStats.rows[0].pending_withdrawal
+    });
+
     res.json({
       profile: { id: inf.id, display_name: inf.display_name, status: inf.status, commission_type: inf.commission_type, commission_rate: inf.commission_rate },
       total_clicks: Number(inf.total_clicks),
@@ -1911,17 +1920,28 @@ const adminUpdateWithdrawal = async (req, res) => {
     const VALID = ['approved', 'processing', 'paid', 'rejected', 'cancelled'];
     if (!VALID.includes(status)) return res.status(400).json({ message: 'Invalid status' });
 
+    // Get current request details
+    const before = await pool.query('SELECT * FROM src_inf_withdrawal_requests WHERE id=$1', [id]);
+    if (!before.rows.length) return res.status(404).json({ message: 'Request not found' });
+
     const { rows } = await pool.query(
       `UPDATE src_inf_withdrawal_requests
-       SET status=$1, admin_note=$2, transaction_ref=$3, updated_at=NOW()
+       SET status=$1, admin_note=$2, transaction_ref=$3, updated_at=NOW(), processed_at=CASE WHEN $1='paid' THEN NOW() ELSE processed_at END
        WHERE id=$4
        RETURNING *`,
       [status, admin_note, transaction_ref, id]
     );
-    if (!rows.length) return res.status(404).json({ message: 'Request not found' });
+
+    console.log(`[Admin] Withdrawal #${id} status changed:`, {
+      from: before.rows[0].status,
+      to: status,
+      amount: before.rows[0].amount,
+      influencer_id: before.rows[0].influencer_id,
+      transaction_ref
+    });
 
     await infAudit(pool, req.user.id, req.user.role, 'withdrawal_status_updated', 'withdrawal_request', id,
-      getIP(req), req.headers['user-agent'], null, { status, admin_note, transaction_ref }, null);
+      getIP(req), req.headers['user-agent'], { status: before.rows[0].status }, { status, admin_note, transaction_ref }, null);
 
     res.json({ message: 'Withdrawal updated', request: rows[0] });
   } catch (err) {
