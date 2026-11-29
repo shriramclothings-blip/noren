@@ -15,22 +15,32 @@ const StatusIcon = ({ s }) => {
 
 export default function InfluencerPayouts() {
   const [payouts, setPayouts] = useState([]);
+  const [withdrawals, setWithdrawals] = useState([]);
   const [summary, setSummary] = useState({ pending:0, paid:0 });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     Promise.all([
       api.get('/influencer/me/payouts'),
+      api.get('/influencer/me/withdrawal-requests'),
       api.get('/influencer/me/dashboard?range=90d'),
-    ]).then(([payR, dashR]) => {
+    ]).then(([payR, withR, dashR]) => {
       const pays = payR.data.payouts || [];
+      const withs = withR.data.requests || [];
       setPayouts(pays);
+      setWithdrawals(withs);
       setSummary({
-        pending: Number(dashR.data?.pending_payout || 0),
-        paid:    Number(dashR.data?.paid_payout    || 0),
+        pending: Number(dashR.data?.pending_payout || 0) + Number(dashR.data?.pending_withdrawal || 0),
+        paid:    Number(dashR.data?.paid_payout || 0) + Number(dashR.data?.paid_withdrawal || 0),
       });
     }).catch(() => {}).finally(() => setLoading(false));
   }, []);
+
+  // Combine payouts and withdrawals into single list
+  const allTransactions = [
+    ...payouts.map(p => ({ ...p, type: 'payout', date: p.paid_at || p.created_at })),
+    ...withdrawals.map(w => ({ ...w, type: 'withdrawal', date: w.updated_at || w.created_at, final_amount: w.amount }))
+  ].sort((a, b) => new Date(b.date) - new Date(a.date));
 
   const fmtINR = n => '₹' + Number(n||0).toLocaleString('en-IN', { minimumFractionDigits:2, maximumFractionDigits:2 });
   const fmtDate = d => d ? new Date(d).toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'numeric' }) : '—';
@@ -59,37 +69,55 @@ export default function InfluencerPayouts() {
       {/* Payout history */}
       <div style={{ background:'#fff', border:'1px solid #f3f4f6', borderRadius:14, overflow:'hidden' }}>
         <div style={{ padding:'14px 20px', borderBottom:'1px solid #f3f4f6' }}>
-          <div style={{ fontSize:14, fontWeight:700, color:'#111827' }}>Payout History</div>
+          <div style={{ fontSize:14, fontWeight:700, color:'#111827' }}>Payment History</div>
+          <div style={{ fontSize:12, color:'#9ca3af', marginTop:2 }}>Payouts and withdrawal requests</div>
         </div>
         {loading ? (
           <div style={{ padding:32, textAlign:'center', color:'#9ca3af', fontSize:13 }}>Loading…</div>
-        ) : payouts.length === 0 ? (
+        ) : allTransactions.length === 0 ? (
           <div style={{ padding:64, textAlign:'center' }}>
             <Wallet size={36} color="#e5e7eb" style={{ margin:'0 auto 12px', display:'block' }} />
-            <div style={{ fontSize:14, fontWeight:600, color:'#374151', marginBottom:4 }}>No payouts yet</div>
-            <div style={{ fontSize:13, color:'#9ca3af' }}>Payouts are created by the admin once your commissions are approved</div>
+            <div style={{ fontSize:14, fontWeight:600, color:'#374151', marginBottom:4 }}>No payments yet</div>
+            <div style={{ fontSize:13, color:'#9ca3af' }}>Payouts are created by admin or you can request withdrawals from the Financials page</div>
           </div>
         ) : (
           <div style={{ display:'flex', flexDirection:'column' }}>
-            {payouts.map(p => (
-              <div key={p.id} style={{ padding:'16px 20px', borderBottom:'1px solid #f9fafb', display:'flex', alignItems:'center', gap:14, flexWrap:'wrap' }}>
-                <StatusIcon s={p.status} />
+            {allTransactions.map((item, idx) => (
+              <div key={`${item.type}-${item.id}`} style={{ padding:'16px 20px', borderBottom: idx < allTransactions.length - 1 ? '1px solid #f9fafb' : 'none', display:'flex', alignItems:'center', gap:14, flexWrap:'wrap' }}>
+                <StatusIcon s={item.status} />
                 <div style={{ flex:1, minWidth:0 }}>
                   <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
-                    <span style={{ fontSize:14, fontWeight:700, color:'#111827' }}>{fmtINR(p.final_amount)}</span>
-                    <span style={{ fontSize:11, fontWeight:700, padding:'2px 8px', borderRadius:100, background:STATUS_COLORS[p.status]||'#f3f4f6', color:STATUS_TEXT[p.status]||'#374151' }}>{p.status}</span>
+                    <span style={{ fontSize:14, fontWeight:700, color:'#111827' }}>{fmtINR(item.final_amount)}</span>
+                    <span style={{ fontSize:11, fontWeight:700, padding:'2px 8px', borderRadius:100, background:STATUS_COLORS[item.status]||'#f3f4f6', color:STATUS_TEXT[item.status]||'#374151' }}>{item.status}</span>
+                    <span style={{ fontSize:10, padding:'2px 6px', borderRadius:6, background: item.type === 'payout' ? '#eff6ff' : '#fef3c7', color: item.type === 'payout' ? '#1e40af' : '#92400e', fontWeight:600 }}>
+                      {item.type === 'payout' ? 'Admin Payout' : 'Withdrawal'}
+                    </span>
                   </div>
                   <div style={{ fontSize:11, color:'#9ca3af', marginTop:3 }}>
-                    {p.conversion_count} conversions · {p.payment_method?.toUpperCase() || '—'}
-                    {p.period_start && ` · ${fmtDate(p.period_start)} → ${fmtDate(p.period_end)}`}
+                    {item.type === 'payout' ? (
+                      <>
+                        {item.conversion_count} conversions · {item.payment_method?.toUpperCase() || '—'}
+                        {item.period_start && ` · ${fmtDate(item.period_start)} → ${fmtDate(item.period_end)}`}
+                      </>
+                    ) : (
+                      <>
+                        {item.payment_method?.toUpperCase() || 'UPI'}
+                        {item.admin_note && ` · ${item.admin_note}`}
+                      </>
+                    )}
                   </div>
-                  {p.transaction_ref && (
-                    <div style={{ fontSize:11, color:'#6b7280', marginTop:2, fontFamily:'monospace' }}>TXN: {p.transaction_ref}</div>
+                  {item.transaction_ref && (
+                    <div style={{ fontSize:11, color:'#6b7280', marginTop:2, fontFamily:'monospace' }}>TXN: {item.transaction_ref}</div>
                   )}
                 </div>
                 <div style={{ textAlign:'right', flexShrink:0 }}>
-                  <div style={{ fontSize:11, color:'#9ca3af' }}>Created: {fmtDate(p.created_at)}</div>
-                  {p.paid_at && <div style={{ fontSize:11, color:'#15803d', marginTop:2 }}>Paid: {fmtDate(p.paid_at)}</div>}
+                  <div style={{ fontSize:11, color:'#9ca3af' }}>
+                    {item.type === 'payout' ? 'Created' : 'Requested'}: {fmtDate(item.created_at)}
+                  </div>
+                  {item.paid_at && <div style={{ fontSize:11, color:'#15803d', marginTop:2 }}>Paid: {fmtDate(item.paid_at)}</div>}
+                  {item.type === 'withdrawal' && item.status === 'paid' && item.updated_at && (
+                    <div style={{ fontSize:11, color:'#15803d', marginTop:2 }}>Paid: {fmtDate(item.updated_at)}</div>
+                  )}
                 </div>
               </div>
             ))}
@@ -99,8 +127,11 @@ export default function InfluencerPayouts() {
 
       {/* Info */}
       <div style={{ background:'#f9fafb', border:'1px solid #e5e7eb', borderRadius:12, padding:'14px 18px', fontSize:12, color:'#6b7280' }}>
-        <strong style={{ color:'#374151' }}>Payout Process:</strong> Once your approved commissions reach the payout threshold, the admin creates a payout. After approval, it is processed via your registered payment method.
-        For any queries, contact your account manager.
+        <strong style={{ color:'#374151' }}>Payment Types:</strong>
+        <div style={{ marginTop:6 }}>
+          <div style={{ marginBottom:3 }}>• <strong>Admin Payout:</strong> Created by admin for approved commissions (batch payments)</div>
+          <div>• <strong>Withdrawal:</strong> Requested by you from the Financials page (on-demand payments)</div>
+        </div>
       </div>
     </div>
   );
