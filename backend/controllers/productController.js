@@ -1,4 +1,5 @@
-const { pool } = require('../config/db');
+﻿﻿const { pool } = require('../config/db');
+const { cached, invalidate, CACHE } = require('../services/cacheService');
 
 const getProducts = async (req, res) => {
   const { search, category, page = 1, limit = 12, featured, trending, sort = 'newest', seller, gender } = req.query;
@@ -17,26 +18,28 @@ const getProducts = async (req, res) => {
   const orderMap = { newest: 'p.created_at DESC', oldest: 'p.created_at ASC', price_asc: 'p.price ASC', price_desc: 'p.price DESC', popular: 'p.views DESC' };
   const orderBy = orderMap[sort] || 'p.created_at DESC';
 
-  const where = conditions.join(' AND ');
+  const where = conditions.join(' AND ');  const _cacheKey = `products:list:${category||''}:${search||''}:${featured||''}:${trending||''}:${seller||''}:${gender||''}:${sort}:${page}:${limit}`;
   try {
-    const countRes = await pool.query(
-      `SELECT COUNT(*) FROM src_products p LEFT JOIN src_categories c ON p.category_id = c.id WHERE ${where}`,
-      values
-    );
-    const total = parseInt(countRes.rows[0].count);
-
-    values.push(limit, offset);
-    const result = await pool.query(
-      `SELECT p.*, c.name as category_name, c.slug as category_slug,
-        (SELECT image_url FROM src_product_images WHERE product_id=p.id AND is_primary=TRUE LIMIT 1) as primary_image,
-        (SELECT AVG(rating)::NUMERIC(3,1) FROM src_reviews WHERE product_id=p.id AND is_hidden=FALSE) as avg_rating,
-        (SELECT COUNT(*) FROM src_reviews WHERE product_id=p.id AND is_hidden=FALSE) as review_count
-       FROM src_products p
-       LEFT JOIN src_categories c ON p.category_id = c.id
-       WHERE ${where} ORDER BY ${orderBy} LIMIT $${idx} OFFSET $${idx + 1}`,
-      values
-    );
-    res.json({ products: result.rows, total, page: Number(page), limit: Number(limit) });
+    const data = await cached(_cacheKey, CACHE.SHORT, async () => {
+      const countRes = await pool.query(
+        `SELECT COUNT(*) FROM src_products p LEFT JOIN src_categories c ON p.category_id = c.id WHERE ${where}`,
+        values
+      );
+      const total = parseInt(countRes.rows[0].count);
+      values.push(limit, offset);
+      const result = await pool.query(
+        `SELECT p.*, c.name as category_name, c.slug as category_slug,
+          (SELECT image_url FROM src_product_images WHERE product_id=p.id AND is_primary=TRUE LIMIT 1) as primary_image,
+          (SELECT AVG(rating)::NUMERIC(3,1) FROM src_reviews WHERE product_id=p.id AND is_hidden=FALSE) as avg_rating,
+          (SELECT COUNT(*) FROM src_reviews WHERE product_id=p.id AND is_hidden=FALSE) as review_count
+         FROM src_products p
+         LEFT JOIN src_categories c ON p.category_id = c.id
+         WHERE ${where} ORDER BY ${orderBy} LIMIT $${idx} OFFSET $${idx + 1}`,
+        values
+      );
+      return { products: result.rows, total, page: Number(page), limit: Number(limit) };
+    });
+    res.json(data);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -111,6 +114,10 @@ const createProduct = async (req, res) => {
       }
     }
 
+    // Clear product list cache (all pages, filters)
+    await invalidate('products:*');
+    await invalidate('categories:*');
+
     res.status(201).json({ ...product, message: status === 'pending' ? 'Product submitted for review' : 'Product published' });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -182,6 +189,9 @@ const updateProduct = async (req, res) => {
       }
     }
 
+    // Clear product list cache
+    await invalidate('products:*');
+
     res.json(result.rows[0]);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -196,6 +206,9 @@ const deleteProduct = async (req, res) => {
     if (!isAdmin && existing.rows[0].seller_id !== req.user.id)
       return res.status(403).json({ message: 'Not authorized' });
     await pool.query('UPDATE src_products SET deleted_at=NOW() WHERE id=$1', [req.params.id]);
+    // Clear product list cache
+    await invalidate('products:*');
+    await invalidate('categories:*');
     res.json({ message: 'Product deleted' });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -259,24 +272,28 @@ const getProductReviews = async (req, res) => {
 
 const getCategories = async (req, res) => {
   const { gender } = req.query;
+  const cacheKey = `categories:${gender || 'all'}`;
   try {
-    const conditions = ['c.is_active=TRUE'];
-    const values = [];
-    let idx = 1;
-    if (gender) {
-      conditions.push(`(c.gender = $${idx} OR c.gender IS NULL)`);
-      values.push(gender);
-      idx++;
-    }
-    const where = conditions.join(' AND ');
-    const result = await pool.query(
-      `SELECT c.*, COUNT(p.id) as product_count
-       FROM src_categories c
-       LEFT JOIN src_products p ON p.category_id=c.id AND p.status='approved' AND p.deleted_at IS NULL
-       WHERE ${where} GROUP BY c.id ORDER BY c.sort_order ASC`,
-      values
-    );
-    res.json(result.rows);
+    const data = await cached(cacheKey, CACHE.LONG, async () => {
+      const conditions = ['c.is_active=TRUE'];
+      const values = [];
+      let idx = 1;
+      if (gender) {
+        conditions.push(`(c.gender = $${idx} OR c.gender IS NULL)`);
+        values.push(gender);
+        idx++;
+      }
+      const where = conditions.join(' AND ');
+      const result = await pool.query(
+        `SELECT c.*, COUNT(p.id) as product_count
+         FROM src_categories c
+         LEFT JOIN src_products p ON p.category_id=c.id AND p.status='approved' AND p.deleted_at IS NULL
+         WHERE ${where} GROUP BY c.id ORDER BY c.sort_order ASC`,
+        values
+      );
+      return result.rows;
+    });
+    res.json(data);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -475,3 +492,4 @@ const getReviewStats = async (req, res) => {
 };
 
 module.exports = { getProducts, getProduct, createProduct, updateProduct, deleteProduct, addReview, getProductReviews, getCategories, deleteProductImage, setPrimaryImage, addProductImages, getAdminReviews, exportReviews, updateReview, deleteReview, getReviewStats };
+

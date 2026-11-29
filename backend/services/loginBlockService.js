@@ -1,18 +1,25 @@
 'use strict';
 /**
- * Login Block Service — Emergency login shutdown across all portals
- * ────────────────────────────────────────────────────────────────
+ * Login Block Service - Emergency login shutdown across all portals
+ * ─────────────────────────────────────────────────────────────────────────────
  * Provides instant toggle to block all authentication attempts system-wide.
  * State persists in database + in-memory cache for performance.
- * 
+ *
+ * Redis layer: when Redis is available the block state is mirrored to
+ * noren:loginblock so ALL Render instances see the change immediately,
+ * with no polling lag between processes. Falls back to DB-only mode
+ * when Redis is unavailable.
+ *
  * Usage:
- *   await loginBlock.block(adminId, reason)     → Block all logins
- *   await loginBlock.resume(adminId, reason)    → Resume logins
- *   await loginBlock.isBlocked()                → Check if blocked (fast)
- *   await loginBlock.getStatus()                → Get full status
+ *   await loginBlock.block(adminId, reason)     -> Block all logins
+ *   await loginBlock.resume(adminId, reason)    -> Resume logins
+ *   await loginBlock.isBlocked()                -> Check if blocked (fast)
+ *   await loginBlock.getStatus()                -> Get full status
  */
-
 const { pool } = require('../config/db');
+const { withRedis } = require('../config/redis');
+
+const REDIS_KEY = 'noren:loginblock';
 
 // ── In-memory cache for instant checks (no DB hit on every auth request) ──
 let cachedState = {
@@ -38,21 +45,19 @@ async function ensureTable() {
         updated_at    TIMESTAMP DEFAULT NOW()
       )
     `);
-    
     // Ensure at least one row exists
     const check = await pool.query('SELECT COUNT(*) as cnt FROM system_login_block');
     if (parseInt(check.rows[0].cnt) === 0) {
       await pool.query(`INSERT INTO system_login_block (is_blocked, reason) VALUES (false, NULL)`);
     }
-    
     // Load initial state into cache
     await syncCache();
   } catch (e) {
-    console.error('❌ [LoginBlock] Failed to ensure table:', e.message);
+    console.error('[LoginBlock] Failed to ensure table:', e.message);
   }
 }
 
-// ── Sync in-memory cache with database ─────────────────────────────────────
+// ── Sync in-memory + Redis cache from database ─────────────────────────────
 async function syncCache() {
   try {
     const res = await pool.query(`
@@ -70,24 +75,41 @@ async function syncCache() {
         blockedBy: row.blocked_by,
         lastSync: new Date().toISOString(),
       };
+      // Push to Redis so other instances pick it up immediately
+      withRedis(r => r.set(REDIS_KEY, JSON.stringify(cachedState))).catch(() => {});
     }
   } catch (e) {
-    console.error('❌ [LoginBlock] Cache sync failed:', e.message);
+    console.error('[LoginBlock] Cache sync failed:', e.message);
   }
 }
 
-// ── Fast in-memory check (no DB query) ─────────────────────────────────────
+// ── Fast check: Redis first, in-memory fallback ────────────────────────────
+// Synchronous version used by isBlocked() — relies on the in-memory state
+// which is kept warm by syncCache() calls.
 function isBlocked() {
-  // Don't wait for initialization on fast check - return false if not initialized
   if (!initialized) return false;
   return cachedState.isBlocked;
 }
 
-// ── Get full status (includes DB user details) ─────────────────────────────
+// ── Async check: hits Redis for cross-instance accuracy ───────────────────
+async function isBlockedAsync() {
+  const redisVal = await withRedis(r => r.get(REDIS_KEY));
+  if (redisVal) {
+    try {
+      const parsed = JSON.parse(redisVal);
+      // Keep local in-memory in sync
+      cachedState = { ...cachedState, ...parsed };
+      return parsed.isBlocked === true;
+    } catch { /* fall through */ }
+  }
+  if (!initialized) return false;
+  return cachedState.isBlocked;
+}
+
+// ── Get full status ────────────────────────────────────────────────────────
 async function getStatus() {
-  await ensureInitialized(); // Ensure initialized before using
-  await syncCache(); // Refresh from DB
-  
+  await ensureInitialized();
+  await syncCache();
   if (!cachedState.isBlocked) {
     return {
       isBlocked: false,
@@ -95,7 +117,6 @@ async function getStatus() {
       cachedState,
     };
   }
-  
   // Fetch user who blocked
   let blockedByUser = null;
   if (cachedState.blockedBy) {
@@ -107,7 +128,6 @@ async function getStatus() {
       if (userRes.rows.length > 0) blockedByUser = userRes.rows[0];
     } catch (_) {}
   }
-  
   return {
     isBlocked: true,
     reason: cachedState.reason,
@@ -120,7 +140,7 @@ async function getStatus() {
 
 // ── Block all logins ───────────────────────────────────────────────────────
 async function block(adminId, reason = 'Emergency block via Monitor Dashboard') {
-  await ensureInitialized(); // Ensure initialized before using
+  await ensureInitialized();
   try {
     await pool.query(`
       UPDATE system_login_block
@@ -130,15 +150,13 @@ async function block(adminId, reason = 'Emergency block via Monitor Dashboard') 
           blocked_by = $2,
           updated_at = NOW()
     `, [reason, adminId]);
-    
-    await syncCache();
-    
+    await syncCache(); // also pushes to Redis
     // Emit to monitor
     try {
       const mon = require('../monitor');
       const ev = mon.recordActivity({
         type: 'login_block',
-        label: '🚫 Login Service BLOCKED',
+        label: 'Login Service BLOCKED',
         detail: reason,
         level: 'error',
         meta: { adminId, reason },
@@ -146,18 +164,17 @@ async function block(adminId, reason = 'Emergency block via Monitor Dashboard') 
       const io = require('../realtime').get?.();
       if (io) io.of('/monitor').emit('activity', ev);
     } catch (_) {}
-    
-    console.warn(`🚫 [LoginBlock] ALL LOGINS BLOCKED by admin ${adminId}: ${reason}`);
+    console.warn(`[LoginBlock] ALL LOGINS BLOCKED by admin ${adminId}: ${reason}`);
     return { ok: true, message: 'Login service blocked', state: cachedState };
   } catch (e) {
-    console.error('❌ [LoginBlock] Failed to block:', e.message);
+    console.error('[LoginBlock] Failed to block:', e.message);
     return { ok: false, error: e.message };
   }
 }
 
 // ── Resume logins ──────────────────────────────────────────────────────────
 async function resume(adminId, reason = 'Resumed via Monitor Dashboard') {
-  await ensureInitialized(); // Ensure initialized before using
+  await ensureInitialized();
   try {
     await pool.query(`
       UPDATE system_login_block
@@ -167,15 +184,13 @@ async function resume(adminId, reason = 'Resumed via Monitor Dashboard') {
           resumed_by = $1,
           updated_at = NOW()
     `, [adminId]);
-    
-    await syncCache();
-    
+    await syncCache(); // also pushes to Redis
     // Emit to monitor
     try {
       const mon = require('../monitor');
       const ev = mon.recordActivity({
         type: 'login_resume',
-        label: '✅ Login Service RESUMED',
+        label: 'Login Service RESUMED',
         detail: reason,
         level: 'success',
         meta: { adminId, reason },
@@ -183,18 +198,17 @@ async function resume(adminId, reason = 'Resumed via Monitor Dashboard') {
       const io = require('../realtime').get?.();
       if (io) io.of('/monitor').emit('activity', ev);
     } catch (_) {}
-    
-    console.log(`✅ [LoginBlock] Login service RESUMED by admin ${adminId}: ${reason}`);
+    console.log(`[LoginBlock] Login service RESUMED by admin ${adminId}: ${reason}`);
     return { ok: true, message: 'Login service resumed', state: cachedState };
   } catch (e) {
-    console.error('❌ [LoginBlock] Failed to resume:', e.message);
+    console.error('[LoginBlock] Failed to resume:', e.message);
     return { ok: false, error: e.message };
   }
 }
 
-// ── Get block history (last 20 changes) ────────────────────────────────────
+// ── Get block history (last 20 changes) ───────────────────────────────────
 async function getHistory() {
-  await ensureInitialized(); // Ensure initialized before using
+  await ensureInitialized();
   try {
     const res = await pool.query(`
       SELECT 
@@ -218,36 +232,31 @@ async function getHistory() {
     `);
     return res.rows;
   } catch (e) {
-    console.error('❌ [LoginBlock] Failed to get history:', e.message);
+    console.error('[LoginBlock] Failed to get history:', e.message);
     return [];
   }
 }
 
-// ── Lazy initialization (only when first accessed) ─────────────────────────────
+// ── Lazy initialization ────────────────────────────────────────────────────
 let initialized = false;
 let initializing = false;
 
 const ensureInitialized = async () => {
   if (initialized) return;
   if (initializing) {
-    // Wait for initialization to complete
     await new Promise(resolve => {
       const check = setInterval(() => {
-        if (initialized || !initializing) {
-          clearInterval(check);
-          resolve();
-        }
+        if (initialized || !initializing) { clearInterval(check); resolve(); }
       }, 100);
     });
     return;
   }
-  
   initializing = true;
   try {
     await ensureTable();
     initialized = true;
   } catch (e) {
-    console.error('❌ [LoginBlock] Init failed:', e.message);
+    console.error('[LoginBlock] Init failed:', e.message);
   } finally {
     initializing = false;
   }
@@ -255,6 +264,7 @@ const ensureInitialized = async () => {
 
 module.exports = {
   isBlocked,
+  isBlockedAsync,
   getStatus,
   block,
   resume,

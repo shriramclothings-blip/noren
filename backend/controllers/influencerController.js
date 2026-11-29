@@ -1312,7 +1312,7 @@ const getMyDashboard = async (req, res) => {
   const endDate   = offset ? new Date(Date.now() - offset * 86400000) : new Date();
 
   try {
-    const [convStats, payoutStats, dailyStats, topLinks] = await Promise.all([
+    const [convStats, payoutStats, withdrawalStats, dailyStats, topLinks] = await Promise.all([
       pool.query(
         `SELECT COUNT(*) as total_conversions, COALESCE(SUM(commission_amount),0) as total_commission,
                 COALESCE(SUM(commission_amount) FILTER (WHERE status='pending'),0) as pending_commission,
@@ -1329,6 +1329,12 @@ const getMyDashboard = async (req, res) => {
         [inf.id]
       ),
       pool.query(
+        `SELECT COALESCE(SUM(amount) FILTER (WHERE status IN ('pending','approved','processing')),0) as pending_withdrawal,
+                COALESCE(SUM(amount) FILTER (WHERE status='paid'),0) as paid_withdrawal
+         FROM src_inf_withdrawal_requests WHERE influencer_id=$1`,
+        [inf.id]
+      ).catch(() => ({ rows: [{ pending_withdrawal: 0, paid_withdrawal: 0 }] })),
+      pool.query(
         `SELECT stat_date, clicks, unique_visitors, orders, revenue, commission
          FROM src_inf_daily_stats WHERE influencer_id=$1 AND stat_date BETWEEN $2 AND $3
          ORDER BY stat_date ASC`,
@@ -1341,6 +1347,16 @@ const getMyDashboard = async (req, res) => {
         [inf.id]
       ),
     ]);
+
+    // Calculate combined paid_out from both old payouts and new withdrawals
+    const oldPaidOut = parseFloat(payoutStats.rows[0].paid_payout) || 0;
+    const newPaidOut = parseFloat(withdrawalStats.rows[0].paid_withdrawal) || 0;
+    const totalPaidOut = oldPaidOut + newPaidOut;
+
+    // Calculate available balance: approved commission - all paid amounts
+    const approvedCommission = parseFloat(convStats.rows[0].approved_commission) || 0;
+    const availableBalance = Math.max(0, approvedCommission - totalPaidOut);
+
     res.json({
       profile: { id: inf.id, display_name: inf.display_name, status: inf.status, commission_type: inf.commission_type, commission_rate: inf.commission_rate },
       total_clicks: Number(inf.total_clicks),
@@ -1349,6 +1365,9 @@ const getMyDashboard = async (req, res) => {
       total_revenue: parseFloat(inf.total_revenue),
       ...convStats.rows[0],
       ...payoutStats.rows[0],
+      ...withdrawalStats.rows[0],
+      total_paid_out: totalPaidOut,
+      available_balance: availableBalance,
       daily_stats: dailyStats.rows,
       top_links: topLinks.rows,
     });
@@ -1685,17 +1704,42 @@ const updateMyProfile = async (req, res) => {
 const getMyFinancialDetails = async (req, res) => {
   try {
     const infId = req.influencerProfile.id;
-    const { rows } = await pool.query(
-      `SELECT payment_method, payment_details, tax_info, upi_qr_url FROM src_inf_profiles WHERE id = $1`,
-      [infId]
-    );
-    if (!rows.length) return res.status(404).json({ message: 'Not found' });
-    const row = rows[0];
+    const [profileRow, balanceRow] = await Promise.all([
+      pool.query(
+        `SELECT payment_method, payment_details, tax_info, upi_qr_url FROM src_inf_profiles WHERE id = $1`,
+        [infId]
+      ),
+      pool.query(
+        `SELECT 
+          COALESCE(SUM(commission_amount) FILTER (WHERE status='approved'),0) AS approved_commission,
+          COALESCE((SELECT SUM(final_amount) FROM src_inf_payouts WHERE influencer_id=$1 AND status='paid'),0) AS old_paid_out,
+          COALESCE((SELECT SUM(amount) FROM src_inf_withdrawal_requests WHERE influencer_id=$1 AND status='paid'),0) AS new_paid_out,
+          COALESCE((SELECT SUM(amount) FROM src_inf_withdrawal_requests WHERE influencer_id=$1 AND status IN ('pending','approved','processing')),0) AS pending_withdrawals
+         FROM src_inf_conversions WHERE influencer_id=$1`,
+        [infId]
+      ).catch(() => ({ rows: [{ approved_commission: 0, old_paid_out: 0, new_paid_out: 0, pending_withdrawals: 0 }] }))
+    ]);
+
+    if (!profileRow.rows.length) return res.status(404).json({ message: 'Not found' });
+    
+    const profile = profileRow.rows[0];
+    const balance = balanceRow.rows[0];
+    const approvedCommission = parseFloat(balance.approved_commission) || 0;
+    const totalPaidOut = (parseFloat(balance.old_paid_out) || 0) + (parseFloat(balance.new_paid_out) || 0);
+    const pendingWithdrawals = parseFloat(balance.pending_withdrawals) || 0;
+    const availableBalance = Math.max(0, approvedCommission - totalPaidOut - pendingWithdrawals);
+
     res.json({
-      payment_method: row.payment_method || '',
-      payment_details: row.payment_details || {},
-      tax_info: row.tax_info || {},
-      upi_qr_url: row.upi_qr_url || null,
+      payment_method: profile.payment_method || '',
+      payment_details: profile.payment_details || {},
+      tax_info: profile.tax_info || {},
+      upi_qr_url: profile.upi_qr_url || null,
+      balance: {
+        approved_commission: approvedCommission,
+        total_paid_out: totalPaidOut,
+        pending_withdrawals: pendingWithdrawals,
+        available_balance: availableBalance,
+      }
     });
   } catch (err) {
     console.error('getMyFinancialDetails:', err.message);
@@ -1756,14 +1800,18 @@ const requestWithdrawal = async (req, res) => {
       return res.status(400).json({ message: 'Valid amount is required' });
     }
 
-    // Check available balance from pending payout
+    // Check available balance: approved commission - all paid amounts (old payouts + new withdrawals)
     const balRow = await pool.query(
       `SELECT COALESCE(SUM(commission_amount),0) AS earned,
-              COALESCE((SELECT SUM(final_amount) FROM src_inf_payouts WHERE influencer_id=$1 AND status='paid'),0) AS paid_out
+              COALESCE((SELECT SUM(final_amount) FROM src_inf_payouts WHERE influencer_id=$1 AND status='paid'),0) AS old_paid_out,
+              COALESCE((SELECT SUM(amount) FROM src_inf_withdrawal_requests WHERE influencer_id=$1 AND status='paid'),0) AS new_paid_out
        FROM src_inf_conversions WHERE influencer_id=$1 AND status='approved'`,
       [infId]
     );
-    const available = parseFloat(balRow.rows[0]?.earned || 0) - parseFloat(balRow.rows[0]?.paid_out || 0);
+    const earned = parseFloat(balRow.rows[0]?.earned || 0);
+    const oldPaidOut = parseFloat(balRow.rows[0]?.old_paid_out || 0);
+    const newPaidOut = parseFloat(balRow.rows[0]?.new_paid_out || 0);
+    const available = earned - oldPaidOut - newPaidOut;
 
     // Check pending withdrawal requests too
     const pendingRow = await pool.query(

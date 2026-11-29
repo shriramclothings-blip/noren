@@ -1,6 +1,9 @@
 'use strict';
 
 const { pool } = require('../config/db');
+const { withRedis } = require('../config/redis');
+
+const GEO_TTL = 24 * 60 * 60; // 24 h in seconds (Redis EXPIRE unit)
 
 /**
  * Parse browser name and version from User-Agent string.
@@ -120,24 +123,21 @@ function getClientIP(req) {
 }
 
 /**
- * Geolocation cache (in-memory) to reduce API calls for repeated IPs
- * Production: Consider Redis for distributed caching
+ * Geo-IP in-memory fallback (used when Redis is unavailable)
  */
-const geoLocationCache = new Map();
-const CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours
+const geoMemCache = new Map();
+const GEO_MEM_TTL = 24 * 60 * 60 * 1000; // 24 h in ms
 
 /**
  * Fetch geolocation for an IP address using real public data sources.
- * 
- * Real data sources (FREE, no API keys required):
- * - ipwho.is: Real-time IP geolocation with high accuracy
- * - ip-api.com: Backup geolocation service
- * 
- * Returns:
- * - city, region, country: Real geographic location
- * - latitude, longitude: Exact GPS coordinates
- * - timezone, isp: Additional network information
- * - accuracy_radius: Accuracy estimate (in km)
+ *
+ * Cache priority: Redis (shared across instances, 24 h TTL)
+ *                 → in-memory Map (per-process fallback)
+ *                 → live HTTP lookup
+ *
+ * Data sources (free, no API keys):
+ *   - ipwho.is  (primary)
+ *   - ip-api.com (fallback)
  */
 async function fetchGeoLocation(ip) {
   const EMPTY = { 
@@ -153,13 +153,18 @@ async function fetchGeoLocation(ip) {
     };
   }
 
-  // Check cache first
-  if (geoLocationCache.has(ip)) {
-    const cached = geoLocationCache.get(ip);
-    if (Date.now() - cached.timestamp < CACHE_TTL) {
-      return cached.data;
-    }
-    geoLocationCache.delete(ip); // Expired
+  const redisKey = `noren:geo:${ip}`;
+
+  // 1. Try Redis cache
+  const redisHit = await withRedis(r => r.get(redisKey));
+  if (redisHit) {
+    try { return JSON.parse(redisHit); } catch { /* fall through */ }
+  }
+
+  // 2. Try in-memory cache (fallback when Redis is down)
+  const memHit = geoMemCache.get(ip);
+  if (memHit && Date.now() - memHit.ts < GEO_MEM_TTL) {
+    return memHit.data;
   }
 
   // Helper: perform a GET request and return parsed JSON with timeout
@@ -196,8 +201,9 @@ async function fetchGeoLocation(ip) {
         data_source: 'ipwho.is'
       };
       
-      // Cache the result
-      geoLocationCache.set(ip, { data: result, timestamp: Date.now() });
+      // Store in Redis + in-memory
+      withRedis(r => r.setex(redisKey, GEO_TTL, JSON.stringify(result))).catch(() => {});
+      geoMemCache.set(ip, { data: result, ts: Date.now() });
       return result;
     }
   } catch (e) { 
@@ -217,12 +223,13 @@ async function fetchGeoLocation(ip) {
         isp:          d.isp        || null,
         lat:          parseFloat(d.lat) || null,
         lon:          parseFloat(d.lon) || null,
-        accuracy_radius: 15, // ip-api.com typically accurate within 15km for city level
+        accuracy_radius: 15,
         data_source: 'ip-api.com'
       };
-      
-      // Cache the result
-      geoLocationCache.set(ip, { data: result, timestamp: Date.now() });
+
+      // Store in Redis + in-memory
+      withRedis(r => r.setex(redisKey, GEO_TTL, JSON.stringify(result))).catch(() => {});
+      geoMemCache.set(ip, { data: result, ts: Date.now() });
       return result;
     }
   } catch (e) { 
