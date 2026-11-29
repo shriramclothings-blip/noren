@@ -1,6 +1,6 @@
 ﻿import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Package, ChevronDown, ChevronUp, ShoppingBag, MapPin, Truck, Download, FileText, Mail, MessageCircle } from 'lucide-react';
+import { Package, ChevronDown, ChevronUp, ShoppingBag, Truck, Download } from 'lucide-react';
 import api from '../utils/api';
 
 const STATUS_STYLE = {
@@ -18,7 +18,6 @@ export default function Orders() {
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(null);
   const [downloading, setDownloading] = useState(null);
-  const [sending, setSending] = useState(null);
 
   useEffect(() => {
     api.get('/orders/my').then(r => setOrders(r.data)).finally(() => setLoading(false));
@@ -45,32 +44,6 @@ export default function Orders() {
       alert('Failed to download invoice. Please try again.');
     } finally {
       setDownloading(null);
-    }
-  };
-
-  const handleEmailInvoice = async (orderId, invoiceNumber) => {
-    try {
-      setSending({ type: 'email', orderId });
-      await api.post(`/invoices/email/${orderId}`);
-      alert('Invoice sent to your email successfully!');
-    } catch (error) {
-      console.error('Email failed:', error);
-      alert('Failed to send invoice via email. Please try again.');
-    } finally {
-      setSending(null);
-    }
-  };
-
-  const handleWhatsAppInvoice = async (orderId, invoiceNumber) => {
-    try {
-      setSending({ type: 'whatsapp', orderId });
-      await api.post(`/invoices/whatsapp/${orderId}`);
-      alert('Invoice sent to your WhatsApp successfully!');
-    } catch (error) {
-      console.error('WhatsApp failed:', error);
-      alert('Failed to send invoice via WhatsApp. Please try again.');
-    } finally {
-      setSending(null);
     }
   };
 
@@ -157,25 +130,13 @@ export default function Orders() {
                           <Truck size={14} /> Track Order
                         </Link>
 
-                        {/* Invoice download – available for all orders that have an invoice number */}
+                        {/* Invoice download – only download, no email/whatsapp for customers */}
                         {order.invoice_number && (
-                          <>
-                            <button onClick={() => handleDownloadInvoice(order.id, order.invoice_number)}
-                              disabled={downloading === order.id}
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 10, background: '#111827', color: '#fff', fontSize: 13, fontWeight: 600, border: 'none', cursor: downloading === order.id ? 'not-allowed' : 'pointer', opacity: downloading === order.id ? 0.6 : 1 }}>
-                              {downloading === order.id ? 'Downloading…' : <><Download size={14} /> Invoice</>}
-                            </button>
-                            <button onClick={() => handleEmailInvoice(order.id, order.invoice_number)}
-                              disabled={sending?.orderId === order.id && sending?.type === 'email'}
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 10, border: '1.5px solid #111827', color: '#111827', fontSize: 13, fontWeight: 600, background: '#fff', cursor: (sending?.orderId === order.id && sending?.type === 'email') ? 'not-allowed' : 'pointer', opacity: (sending?.orderId === order.id && sending?.type === 'email') ? 0.6 : 1 }}>
-                              {(sending?.orderId === order.id && sending?.type === 'email') ? 'Sending…' : <><Mail size={14} /> Email</>}
-                            </button>
-                            <button onClick={() => handleWhatsAppInvoice(order.id, order.invoice_number)}
-                              disabled={sending?.orderId === order.id && sending?.type === 'whatsapp'}
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 10, border: '1.5px solid #25D366', color: '#25D366', fontSize: 13, fontWeight: 600, background: '#fff', cursor: (sending?.orderId === order.id && sending?.type === 'whatsapp') ? 'not-allowed' : 'pointer', opacity: (sending?.orderId === order.id && sending?.type === 'whatsapp') ? 0.6 : 1 }}>
-                              {(sending?.orderId === order.id && sending?.type === 'whatsapp') ? 'Sending…' : <><MessageCircle size={14} /> WhatsApp</>}
-                            </button>
-                          </>
+                          <button onClick={() => handleDownloadInvoice(order.id, order.invoice_number)}
+                            disabled={downloading === order.id}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 10, background: '#111827', color: '#fff', fontSize: 13, fontWeight: 600, border: 'none', cursor: downloading === order.id ? 'not-allowed' : 'pointer', opacity: downloading === order.id ? 0.6 : 1 }}>
+                            {downloading === order.id ? 'Downloading…' : <><Download size={14} /> Invoice</>}
+                          </button>
                         )}
 
                         {!['shipped','delivered','cancelled','refunded'].includes(order.status) && (
