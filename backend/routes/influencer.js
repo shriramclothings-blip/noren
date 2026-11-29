@@ -116,6 +116,7 @@ router.get('/me/payouts',          ...requireInfluencer, ctrl.getMyPayouts);
 router.get('/me/notifications',    ...requireInfluencer, ctrl.getMyNotifications);
 
 // Financial details & withdrawal
+router.get  ('/me/debug-balance',       ...requireInfluencer, ctrl.debugBalanceCalculation); // DEBUG ENDPOINT
 router.get  ('/me/financial',            ...requireInfluencer, ctrl.getMyFinancialDetails);
 router.put  ('/me/financial',            ...requireInfluencer, ctrl.updateMyFinancialDetails);
 router.post ('/me/upi-qr',              ...requireInfluencer, withUpload(uploadQr.single('upi_qr')), ctrl.uploadUpiQr);

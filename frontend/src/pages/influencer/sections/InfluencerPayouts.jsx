@@ -27,13 +27,33 @@ export default function InfluencerPayouts() {
     ]).then(([payR, withR, dashR]) => {
       const pays = payR.data.payouts || [];
       const withs = withR.data.requests || [];
+      
+      console.log('=== PAYOUTS PAGE DATA ===');
+      console.log('Payouts:', pays);
+      console.log('Withdrawals:', withs);
+      console.log('Dashboard summary:', {
+        pending_payout: dashR.data?.pending_payout,
+        paid_payout: dashR.data?.paid_payout,
+        pending_withdrawal: dashR.data?.pending_withdrawal,
+        paid_withdrawal: dashR.data?.paid_withdrawal,
+        total_paid_out: dashR.data?.total_paid_out,
+        available_balance: dashR.data?.available_balance
+      });
+      
       setPayouts(pays);
       setWithdrawals(withs);
       setSummary({
         pending: Number(dashR.data?.pending_payout || 0) + Number(dashR.data?.pending_withdrawal || 0),
         paid:    Number(dashR.data?.paid_payout || 0) + Number(dashR.data?.paid_withdrawal || 0),
       });
-    }).catch(() => {}).finally(() => setLoading(false));
+      
+      console.log('Summary calculated:', {
+        pending: Number(dashR.data?.pending_payout || 0) + Number(dashR.data?.pending_withdrawal || 0),
+        paid: Number(dashR.data?.paid_payout || 0) + Number(dashR.data?.paid_withdrawal || 0)
+      });
+    }).catch(err => {
+      console.error('Payouts page error:', err);
+    }).finally(() => setLoading(false));
   }, []);
 
   // Combine payouts and withdrawals into single list

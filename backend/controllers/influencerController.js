@@ -1710,6 +1710,63 @@ const updateMyProfile = async (req, res) => {
 //  INFLUENCER: Financial Details & Withdrawal
 // ══════════════════════════════════════════════════════════════════════════════
 
+// DEBUG ENDPOINT - Remove after issue is resolved
+const debugBalanceCalculation = async (req, res) => {
+  try {
+    const infId = req.influencerProfile.id;
+    
+    // Get all withdrawal requests
+    const withdrawals = await pool.query(
+      `SELECT id, amount, status, created_at, updated_at, processed_at FROM src_inf_withdrawal_requests WHERE influencer_id=$1 ORDER BY created_at DESC`,
+      [infId]
+    );
+    
+    // Get old payouts
+    const oldPayouts = await pool.query(
+      `SELECT id, final_amount, status, paid_at FROM src_inf_payouts WHERE influencer_id=$1 ORDER BY created_at DESC`,
+      [infId]
+    );
+    
+    // Get conversions
+    const conversions = await pool.query(
+      `SELECT status, COUNT(*) as count, SUM(commission_amount) as total FROM src_inf_conversions WHERE influencer_id=$1 GROUP BY status`,
+      [infId]
+    );
+    
+    // Calculate totals with the EXACT same query as getMyDashboard
+    const calculation = await pool.query(
+      `SELECT 
+        COALESCE(SUM(commission_amount) FILTER (WHERE status='approved'),0) as approved_commission,
+        COALESCE((SELECT SUM(final_amount) FROM src_inf_payouts WHERE influencer_id=$1 AND status='paid'),0) as old_paid_out,
+        COALESCE((SELECT SUM(amount) FROM src_inf_withdrawal_requests WHERE influencer_id=$1 AND status='paid'),0) as new_paid_out
+       FROM src_inf_conversions WHERE influencer_id=$1`,
+      [infId]
+    );
+    
+    const calc = calculation.rows[0];
+    const totalPaidOut = parseFloat(calc.old_paid_out) + parseFloat(calc.new_paid_out);
+    const availableBalance = parseFloat(calc.approved_commission) - totalPaidOut;
+    
+    res.json({
+      timestamp: new Date().toISOString(),
+      influencer_id: infId,
+      withdrawals: withdrawals.rows,
+      old_payouts: oldPayouts.rows,
+      conversions: conversions.rows,
+      calculation: {
+        approved_commission: parseFloat(calc.approved_commission),
+        old_paid_out: parseFloat(calc.old_paid_out),
+        new_paid_out: parseFloat(calc.new_paid_out),
+        total_paid_out: totalPaidOut,
+        available_balance: availableBalance
+      }
+    });
+  } catch (err) {
+    console.error('debugBalanceCalculation:', err);
+    res.status(500).json({ message: err.message, stack: err.stack });
+  }
+};
+
 const getMyFinancialDetails = async (req, res) => {
   try {
     const infId = req.influencerProfile.id;
@@ -1940,6 +1997,26 @@ const adminUpdateWithdrawal = async (req, res) => {
       transaction_ref
     });
 
+    // If marking as paid, immediately log what the balance should be
+    if (status === 'paid') {
+      const balCheck = await pool.query(`
+        SELECT 
+          COALESCE(SUM(commission_amount) FILTER (WHERE status='approved'),0) as approved,
+          COALESCE((SELECT SUM(final_amount) FROM src_inf_payouts WHERE influencer_id=$1 AND status='paid'),0) as old_paid,
+          COALESCE((SELECT SUM(amount) FROM src_inf_withdrawal_requests WHERE influencer_id=$1 AND status='paid'),0) as new_paid
+        FROM src_inf_conversions WHERE influencer_id=$1
+      `, [before.rows[0].influencer_id]);
+      
+      const bal = balCheck.rows[0];
+      console.log(`[Balance Check] Influencer ${before.rows[0].influencer_id} after marking withdrawal as paid:`, {
+        approved_commission: bal.approved,
+        old_paid_out: bal.old_paid,
+        new_paid_out: bal.new_paid,
+        total_paid_out: parseFloat(bal.old_paid) + parseFloat(bal.new_paid),
+        available_balance: parseFloat(bal.approved) - parseFloat(bal.old_paid) - parseFloat(bal.new_paid)
+      });
+    }
+
     await infAudit(pool, req.user.id, req.user.role, 'withdrawal_status_updated', 'withdrawal_request', id,
       getIP(req), req.headers['user-agent'], { status: before.rows[0].status }, { status, admin_note, transaction_ref }, null);
 
@@ -1966,7 +2043,7 @@ module.exports = {
   resolveInfluencerProfile, getMyDashboard, getMyLinks, getMyConversions,
   getMyPayouts, getMyProfile, getMyNotifications, getMyLinkClicks, updateMyProfile,
   // Financial & withdrawals (influencer self-service)
-  getMyFinancialDetails, updateMyFinancialDetails, uploadUpiQr, requestWithdrawal, getMyWithdrawalRequests,
+  debugBalanceCalculation, getMyFinancialDetails, updateMyFinancialDetails, uploadUpiQr, requestWithdrawal, getMyWithdrawalRequests,
   // Admin withdrawal management
   adminListWithdrawals, adminUpdateWithdrawal,
   // Internal
