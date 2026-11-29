@@ -99,6 +99,7 @@ async function autoMigrate() {
       '007_create_email_portal_tables.sql',
       '009_create_pos_integration_tables.sql',
       'add_influencer_withdrawals.sql',
+      'add_withdrawal_processed_at.sql',
     ];
 
     for (const m of MIGRATIONS) {

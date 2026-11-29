@@ -13,9 +13,13 @@ CREATE TABLE IF NOT EXISTS src_inf_withdrawal_requests (
                    CHECK (status IN ('pending','approved','processing','paid','rejected','cancelled')),
   admin_note       TEXT     NOT NULL DEFAULT '',
   transaction_ref  VARCHAR(200) NOT NULL DEFAULT '',
+  processed_at     TIMESTAMPTZ,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Add processed_at column if table already exists (for existing installations)
+ALTER TABLE src_inf_withdrawal_requests ADD COLUMN IF NOT EXISTS processed_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_inf_wr_influencer ON src_inf_withdrawal_requests(influencer_id);
 CREATE INDEX IF NOT EXISTS idx_inf_wr_status     ON src_inf_withdrawal_requests(status);
