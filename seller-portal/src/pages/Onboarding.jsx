@@ -15,13 +15,6 @@ const Lbl = ({ children, required }) => (
 const STEPS = ['Business Info', 'Address', 'Bank Details'];
 
 // Validation utilities for Indian business documents
-const validateGST = (gst) => {
-  if (!gst) return true; // optional
-  // GST format: 2 digit state + 10 digit PAN + 1 entity number + Z + 1 checksum
-  // 13th char is always Z; last char can be digit or letter
-  return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(gst.toUpperCase().trim());
-};
-
 const validatePAN = (pan) => {
   if (!pan) return true; // optional
   // PAN format: 5 letters, 4 digits, 1 letter = 10 chars
@@ -78,10 +71,6 @@ export default function Onboarding() {
       }
       if (form.brand_name.trim().length < 3) {
         toast.error('Brand name must be at least 3 characters');
-        return false;
-      }
-      if (form.gst_number && !validateGST(form.gst_number)) {
-        toast.error('Invalid GST number. Enter a valid 15-character GST (e.g., 27AAPFU0939F1ZV)');
         return false;
       }
       if (form.pan_number && !validatePAN(form.pan_number)) {
@@ -202,10 +191,6 @@ export default function Onboarding() {
                 <select value={form.business_type} onChange={e => set('business_type', e.target.value)} style={inp}>
                   {[['individual','Individual'],['sole_proprietor','Sole Proprietor'],['partnership','Partnership'],['pvt_ltd','Private Limited'],['llp','LLP'],['other','Other']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
-              </div>
-              <div>
-                <Lbl>GST Number</Lbl>
-                <input value={form.gst_number} onChange={e => set('gst_number', e.target.value)} placeholder="22AAAAA0000A1Z5" style={inp} />
               </div>
               <div>
                 <Lbl>PAN Number <span style={{ fontWeight: 400, color: '#9ca3af', fontSize: 11 }}>(Optional)</span></Lbl>

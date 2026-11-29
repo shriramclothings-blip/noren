@@ -133,15 +133,9 @@ export default function Profile() {
                 {[['individual','Individual'],['sole_proprietor','Sole Proprietor'],['partnership','Partnership'],['pvt_ltd','Private Limited'],['llp','LLP'],['other','Other']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
               </select>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              <div>
-                <Lbl>GST Number</Lbl>
-                <input value={form.gst_number} onChange={e => set('gst_number', e.target.value)} placeholder="22AAAAA0000A1Z5" style={inp} />
-              </div>
-              <div>
-                <Lbl>PAN Number <span style={{ fontWeight: 400, color: '#9ca3af', fontSize: 11 }}>(Optional)</span></Lbl>
+            <div>
+              <Lbl>PAN Number <span style={{ fontWeight: 400, color: '#9ca3af', fontSize: 11 }}>(Optional)</span></Lbl>
                 <input value={form.pan_number} onChange={e => set('pan_number', e.target.value)} placeholder="AAAAA0000A" style={inp} />
-              </div>
             </div>
             <div>
               <Lbl>Website URL</Lbl>
