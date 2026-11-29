@@ -1828,9 +1828,10 @@ const adminListWithdrawals = async (req, res) => {
     params.push(Number(limit)); params.push(offset);
 
     const { rows } = await pool.query(
-      `SELECT wr.*, i.display_name, i.username, i.email, i.upi_qr_url
+      `SELECT wr.*, i.display_name, i.username, u.email, i.upi_qr_url
        FROM src_inf_withdrawal_requests wr
        JOIN src_inf_profiles i ON i.id = wr.influencer_id
+       JOIN src_users u ON u.id = i.user_id
        ${whereClause}
        ORDER BY wr.created_at DESC
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
