@@ -9,20 +9,22 @@ import {
 import api from '../../utils/api';
 import toast from 'react-hot-toast';
 
-const InfluencerHome      = lazy(() => import('./sections/InfluencerHome'));
-const InfluencerMyLinks   = lazy(() => import('./sections/InfluencerMyLinks'));
-const InfluencerEarnings  = lazy(() => import('./sections/InfluencerEarnings'));
-const InfluencerOrders    = lazy(() => import('./sections/InfluencerOrders'));
-const InfluencerPayouts   = lazy(() => import('./sections/InfluencerPayouts'));
-const InfluencerProfile   = lazy(() => import('./sections/InfluencerProfile'));
+const InfluencerHome       = lazy(() => import('./sections/InfluencerHome'));
+const InfluencerMyLinks    = lazy(() => import('./sections/InfluencerMyLinks'));
+const InfluencerEarnings   = lazy(() => import('./sections/InfluencerEarnings'));
+const InfluencerOrders     = lazy(() => import('./sections/InfluencerOrders'));
+const InfluencerPayouts    = lazy(() => import('./sections/InfluencerPayouts'));
+const InfluencerProfile    = lazy(() => import('./sections/InfluencerProfile'));
+const InfluencerFinancials = lazy(() => import('./sections/InfluencerFinancials'));
 
 const NAV = [
-  { key:'dashboard', label:'Dashboard',  icon: LayoutDashboard },
-  { key:'links',     label:'My Links',   icon: Link2 },
-  { key:'orders',    label:'Conversions',icon: ShoppingBag },
-  { key:'earnings',  label:'Earnings',   icon: BarChart2 },
-  { key:'payouts',   label:'Payouts',    icon: Wallet },
-  { key:'profile',   label:'My Profile', icon: User },
+  { key:'dashboard',  label:'Dashboard',   icon: LayoutDashboard },
+  { key:'links',      label:'My Links',    icon: Link2 },
+  { key:'orders',     label:'Conversions', icon: ShoppingBag },
+  { key:'earnings',   label:'Earnings',    icon: BarChart2 },
+  { key:'financials', label:'Financials',  icon: Wallet },
+  { key:'payouts',    label:'Payouts',     icon: TrendingUp },
+  { key:'profile',    label:'My Profile',  icon: User },
 ];
 
 function Loader() {
@@ -62,13 +64,14 @@ export default function InfluencerDashboard() {
 
   function renderSection() {
     switch(section) {
-      case 'dashboard': return <InfluencerHome profile={profile} />;
-      case 'links':     return <InfluencerMyLinks />;
-      case 'orders':    return <InfluencerOrders />;
-      case 'earnings':  return <InfluencerEarnings />;
-      case 'payouts':   return <InfluencerPayouts />;
-      case 'profile':   return <InfluencerProfile profile={profile} onUpdate={setProfile} />;
-      default:          return <InfluencerHome profile={profile} />;
+      case 'dashboard':  return <InfluencerHome profile={profile} />;
+      case 'links':      return <InfluencerMyLinks />;
+      case 'orders':     return <InfluencerOrders />;
+      case 'earnings':   return <InfluencerEarnings />;
+      case 'financials': return <InfluencerFinancials />;
+      case 'payouts':    return <InfluencerPayouts />;
+      case 'profile':    return <InfluencerProfile profile={profile} onUpdate={setProfile} />;
+      default:           return <InfluencerHome profile={profile} />;
     }
   }
 

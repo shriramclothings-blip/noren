@@ -40,6 +40,7 @@ const AdminInfluencerPayouts   = lazy(() => import('./erp/AdminInfluencerPayouts
 const AdminInfluencerConversions = lazy(() => import('./erp/AdminInfluencerConversions'));
 const AdminInfluencerFraud     = lazy(() => import('./erp/AdminInfluencerFraud'));
 const AdminInfluencerAudit     = lazy(() => import('./erp/AdminInfluencerAudit'));
+const AdminInfluencerWithdrawals = lazy(() => import('./erp/AdminInfluencerWithdrawals'));
 const AdminPos                 = lazy(() => import('./erp/AdminPos'));
 const POSManagement            = lazy(() => import('./POSManagement'));
 const AdminInventory           = lazy(() => import('./erp/AdminInventory'));
@@ -193,6 +194,7 @@ function renderSection(section, user, navigate) {
     case 'inf-links':         return <AdminInfluencerLinks />;
     case 'inf-conversions':   return <AdminInfluencerConversions />;
     case 'inf-payouts':       return <AdminInfluencerPayouts />;
+    case 'inf-withdrawals':   return <AdminInfluencerWithdrawals />;
     case 'inf-fraud':         return <AdminInfluencerFraud />;
     case 'inf-audit':         return <AdminInfluencerAudit />;
     // Seller Marketplace

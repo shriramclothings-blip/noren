@@ -1678,6 +1678,203 @@ const updateMyProfile = async (req, res) => {
   } catch (err) { res.status(500).json({ message: err.message }); }
 };
 
+// ══════════════════════════════════════════════════════════════════════════════
+//  INFLUENCER: Financial Details & Withdrawal
+// ══════════════════════════════════════════════════════════════════════════════
+
+const getMyFinancialDetails = async (req, res) => {
+  try {
+    const infId = req.influencerProfile.id;
+    const { rows } = await pool.query(
+      `SELECT payment_method, payment_details, tax_info, upi_qr_url FROM src_influencers WHERE id = $1`,
+      [infId]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Not found' });
+    const row = rows[0];
+    res.json({
+      payment_method: row.payment_method || '',
+      payment_details: row.payment_details || {},
+      tax_info: row.tax_info || {},
+      upi_qr_url: row.upi_qr_url || null,
+    });
+  } catch (err) {
+    console.error('getMyFinancialDetails:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
+const updateMyFinancialDetails = async (req, res) => {
+  try {
+    const infId = req.influencerProfile.id;
+    const { payment_method, payment_details = {}, tax_info = {} } = req.body;
+
+    // Validate payment_method
+    const ALLOWED_METHODS = ['upi', 'bank_transfer', 'paypal', 'crypto', 'cashapp', 'netbanking'];
+    if (payment_method && !ALLOWED_METHODS.includes(payment_method)) {
+      return res.status(400).json({ message: 'Invalid payment method' });
+    }
+
+    await pool.query(
+      `UPDATE src_influencers SET payment_method=$1, payment_details=$2, tax_info=$3, updated_at=NOW() WHERE id=$4`,
+      [payment_method || null, JSON.stringify(payment_details), JSON.stringify(tax_info), infId]
+    );
+
+    await infAudit(pool, req.user.id, req.user.role, 'financial_details_updated', 'influencer', infId,
+      getIP(req), req.headers['user-agent'], null, { payment_method }, null);
+
+    res.json({ message: 'Financial details updated successfully' });
+  } catch (err) {
+    console.error('updateMyFinancialDetails:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
+const uploadUpiQr = async (req, res) => {
+  try {
+    const infId = req.influencerProfile.id;
+    if (!req.file || !req.file.path) return res.status(400).json({ message: 'No QR image uploaded' });
+    const qrUrl = req.file.path;
+    await pool.query(
+      `UPDATE src_influencers SET upi_qr_url=$1, updated_at=NOW() WHERE id=$2`,
+      [qrUrl, infId]
+    );
+    await infAudit(pool, req.user.id, req.user.role, 'upi_qr_uploaded', 'influencer', infId,
+      getIP(req), req.headers['user-agent'], null, { upi_qr_url: qrUrl }, null);
+    res.json({ message: 'UPI QR uploaded successfully', upi_qr_url: qrUrl });
+  } catch (err) {
+    console.error('uploadUpiQr:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
+const requestWithdrawal = async (req, res) => {
+  try {
+    const infId = req.influencerProfile.id;
+    const { amount, payment_method, payment_details = {}, notes = '' } = req.body;
+
+    if (!amount || isNaN(amount) || Number(amount) <= 0) {
+      return res.status(400).json({ message: 'Valid amount is required' });
+    }
+
+    // Check available balance from pending payout
+    const balRow = await pool.query(
+      `SELECT COALESCE(SUM(commission_amount),0) AS earned,
+              COALESCE((SELECT SUM(final_amount) FROM src_inf_payouts WHERE influencer_id=$1 AND status='paid'),0) AS paid_out
+       FROM src_inf_conversions WHERE influencer_id=$1 AND status='approved'`,
+      [infId]
+    );
+    const available = parseFloat(balRow.rows[0]?.earned || 0) - parseFloat(balRow.rows[0]?.paid_out || 0);
+
+    // Check pending withdrawal requests too
+    const pendingRow = await pool.query(
+      `SELECT COALESCE(SUM(amount),0) AS pending FROM src_inf_withdrawal_requests WHERE influencer_id=$1 AND status IN ('pending','approved')`,
+      [infId]
+    );
+    const pendingAmt = parseFloat(pendingRow.rows[0]?.pending || 0);
+    const withdrawable = available - pendingAmt;
+
+    if (Number(amount) > withdrawable) {
+      return res.status(400).json({ message: `Insufficient balance. Available: ₹${withdrawable.toFixed(2)}` });
+    }
+
+    const { rows } = await pool.query(
+      `INSERT INTO src_inf_withdrawal_requests
+         (influencer_id, amount, payment_method, payment_details, notes, status, created_at)
+       VALUES ($1,$2,$3,$4,$5,'pending',NOW())
+       RETURNING id, amount, status, created_at`,
+      [infId, Number(amount), payment_method || null, JSON.stringify(payment_details), notes]
+    );
+
+    await infAudit(pool, req.user.id, req.user.role, 'withdrawal_requested', 'influencer', infId,
+      getIP(req), req.headers['user-agent'], null, { amount, payment_method }, null);
+
+    res.status(201).json({ message: 'Withdrawal request submitted', request: rows[0] });
+  } catch (err) {
+    console.error('requestWithdrawal:', err.message);
+    if (err.code === '42P01') {
+      return res.status(503).json({ message: 'Withdrawal table not set up yet. Contact admin.' });
+    }
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
+const getMyWithdrawalRequests = async (req, res) => {
+  try {
+    const infId = req.influencerProfile.id;
+    const { rows } = await pool.query(
+      `SELECT id, amount, payment_method, payment_details, notes, status, admin_note, transaction_ref, created_at, updated_at
+       FROM src_inf_withdrawal_requests WHERE influencer_id=$1 ORDER BY created_at DESC LIMIT 50`,
+      [infId]
+    );
+    res.json({ requests: rows });
+  } catch (err) {
+    if (err.code === '42P01') return res.json({ requests: [] });
+    console.error('getMyWithdrawalRequests:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
+// ── Admin withdrawal management ──────────────────────────────────────────────
+
+const adminListWithdrawals = async (req, res) => {
+  try {
+    const { status, influencer_id, page = 1, limit = 50 } = req.query;
+    const offset = (Number(page) - 1) * Number(limit);
+    const params = [];
+    const wheres = [];
+    if (status) { params.push(status); wheres.push(`wr.status=$${params.length}`); }
+    if (influencer_id) { params.push(influencer_id); wheres.push(`wr.influencer_id=$${params.length}`); }
+    const whereClause = wheres.length ? 'WHERE ' + wheres.join(' AND ') : '';
+    params.push(Number(limit)); params.push(offset);
+
+    const { rows } = await pool.query(
+      `SELECT wr.*, i.display_name, i.username, i.email, i.upi_qr_url
+       FROM src_inf_withdrawal_requests wr
+       JOIN src_influencers i ON i.id = wr.influencer_id
+       ${whereClause}
+       ORDER BY wr.created_at DESC
+       LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params
+    );
+
+    const countRes = await pool.query(
+      `SELECT COUNT(*) FROM src_inf_withdrawal_requests wr ${whereClause}`,
+      params.slice(0, -2)
+    );
+    res.json({ requests: rows, total: parseInt(countRes.rows[0].count) });
+  } catch (err) {
+    if (err.code === '42P01') return res.json({ requests: [], total: 0 });
+    console.error('adminListWithdrawals:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
+const adminUpdateWithdrawal = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status, admin_note = '', transaction_ref = '' } = req.body;
+    const VALID = ['approved', 'processing', 'paid', 'rejected', 'cancelled'];
+    if (!VALID.includes(status)) return res.status(400).json({ message: 'Invalid status' });
+
+    const { rows } = await pool.query(
+      `UPDATE src_inf_withdrawal_requests
+       SET status=$1, admin_note=$2, transaction_ref=$3, updated_at=NOW()
+       WHERE id=$4
+       RETURNING *`,
+      [status, admin_note, transaction_ref, id]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Request not found' });
+
+    await infAudit(pool, req.user.id, req.user.role, 'withdrawal_status_updated', 'withdrawal_request', id,
+      getIP(req), req.headers['user-agent'], null, { status, admin_note, transaction_ref }, null);
+
+    res.json({ message: 'Withdrawal updated', request: rows[0] });
+  } catch (err) {
+    console.error('adminUpdateWithdrawal:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
 module.exports = {
   // Admin
   createInfluencer, listInfluencers, getInfluencer, updateInfluencer, deleteInfluencer, hardDeleteInfluencer,
@@ -1693,6 +1890,10 @@ module.exports = {
   // Influencer self-service
   resolveInfluencerProfile, getMyDashboard, getMyLinks, getMyConversions,
   getMyPayouts, getMyProfile, getMyNotifications, getMyLinkClicks, updateMyProfile,
+  // Financial & withdrawals (influencer self-service)
+  getMyFinancialDetails, updateMyFinancialDetails, uploadUpiQr, requestWithdrawal, getMyWithdrawalRequests,
+  // Admin withdrawal management
+  adminListWithdrawals, adminUpdateWithdrawal,
   // Internal
   attributeConversion, aggregateDailyStats, syncCampaignStatuses,
 };

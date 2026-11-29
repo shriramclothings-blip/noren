@@ -84,4 +84,15 @@ router.get('/me/conversions',      ...requireInfluencer, ctrl.getMyConversions);
 router.get('/me/payouts',          ...requireInfluencer, ctrl.getMyPayouts);
 router.get('/me/notifications',    ...requireInfluencer, ctrl.getMyNotifications);
 
+// Financial details & withdrawal
+router.get  ('/me/financial',            ...requireInfluencer, ctrl.getMyFinancialDetails);
+router.put  ('/me/financial',            ...requireInfluencer, ctrl.updateMyFinancialDetails);
+router.post ('/me/upi-qr',              ...requireInfluencer, upload.single('upi_qr'), ctrl.uploadUpiQr);
+router.post ('/me/withdrawal-request',  ...requireInfluencer, ctrl.requestWithdrawal);
+router.get  ('/me/withdrawal-requests', ...requireInfluencer, ctrl.getMyWithdrawalRequests);
+
+// Admin: withdrawal management
+router.get  ('/admin/withdrawal-requests',     auth, requirePermission('payout.view'),    ctrl.adminListWithdrawals);
+router.patch('/admin/withdrawal-requests/:id', auth, requirePermission('payout.approve'), ctrl.adminUpdateWithdrawal);
+
 module.exports = router;
