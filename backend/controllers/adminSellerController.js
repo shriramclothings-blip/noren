@@ -5,12 +5,20 @@
 
 const { pool } = require('../config/db');
 const { sendMail } = require('../services/mailService');
+const { invalidate } = require('../services/cacheService');
 const {
   sellerKYCApproved, sellerKYCRejected,
   sellerAccountApproved, sellerAccountSuspended,
   sellerProductApproved, sellerProductRejected, sellerProductRemoved,
   sellerPayoutInitiated, sellerPayoutPaid,
 } = require('../services/sellerEmailTemplates');
+
+// ─── Generate a unique, human-readable product code ──────────────────────────
+const generateProductCode = (id) => {
+  const prefix = 'PRD';
+  const padded = String(id).padStart(6, '0');
+  return `${prefix}-${padded}`;
+};
 
 const sellerAudit = async (actorId, actorRole, sellerId, action, resourceType, resourceId, before, after, ip) => {
   try {
@@ -294,15 +302,17 @@ const reviewSellerProduct = async (req, res) => {
 
     if (action === 'approve') {
       if (platformProductId) {
+        // Re-approve an already-linked platform product (e.g. seller edited and resubmitted)
         await client.query(
           `UPDATE src_products SET title=$1, description=$2, price=$3, discount_percent=$4,
-           category_id=$5, gender=$6, status='approved' WHERE id=$7`,
+           category_id=$5, gender=$6, status='approved', updated_at=NOW() WHERE id=$7`,
           [prod.title, prod.description, prod.price, prod.discount_percent,
            prod.category_id, prod.gender, platformProductId]
         );
         await client.query('DELETE FROM src_product_images WHERE product_id=$1', [platformProductId]);
         await client.query('DELETE FROM src_product_variants WHERE product_id=$1', [platformProductId]);
       } else {
+        // Brand-new approval — create the platform product
         const newProd = await client.query(
           `INSERT INTO src_products (title,description,price,discount_percent,category_id,gender,seller_id,status)
            VALUES ($1,$2,$3,$4,$5,$6,$7,'approved') RETURNING id`,
@@ -310,6 +320,18 @@ const reviewSellerProduct = async (req, res) => {
            prod.category_id, prod.gender, prod.user_id]
         );
         platformProductId = newProd.rows[0].id;
+
+        // ── BUG FIX: assign a unique, human-readable product_code ───────────
+        const productCode = generateProductCode(platformProductId);
+        await client.query(
+          `ALTER TABLE src_products ADD COLUMN IF NOT EXISTS product_code VARCHAR(20) UNIQUE`,
+        ).catch(() => {}); // safe if column already exists
+        await client.query(
+          `UPDATE src_products SET product_code=$1 WHERE id=$2`,
+          [productCode, platformProductId]
+        );
+        // ────────────────────────────────────────────────────────────────────
+
         await client.query('UPDATE src_seller_products SET platform_product_id=$1 WHERE id=$2', [platformProductId, id]);
         await client.query('UPDATE src_seller_profiles SET total_products=total_products+1 WHERE id=$1', [prod.seller_profile_id]);
       }
@@ -331,10 +353,15 @@ const reviewSellerProduct = async (req, res) => {
     }
 
     if (action === 'reject' && prod.platform_product_id) {
-      await client.query(`UPDATE src_products SET status='rejected' WHERE id=$1`, [prod.platform_product_id]);
+      await client.query(`UPDATE src_products SET status='rejected', updated_at=NOW() WHERE id=$1`, [prod.platform_product_id]);
     }
 
     await client.query('COMMIT');
+
+    // ── BUG FIX: invalidate product cache so the approved product goes live
+    //    immediately without waiting for Redis TTL to expire ─────────────────
+    await invalidate('products:*').catch(() => {});
+    await invalidate('categories:*').catch(() => {});
 
     await sellerAudit(req.user.id, req.user.role, prod.seller_profile_id, `product_${newStatus}`, 'seller_product', id, { status: prod.status }, { status: newStatus }, req.ip).catch(() => {});
 
@@ -553,6 +580,12 @@ const removeSellerProduct = async (req, res) => {
       { deleted_at: new Date(), reason, category, caseRef },
       req.ip
     ).catch(() => {});
+
+    // ── BUG FIX: invalidate cache so a removed live product disappears immediately ──
+    if (p.platform_product_id) {
+      await invalidate('products:*').catch(() => {});
+      await invalidate('categories:*').catch(() => {});
+    }
 
     // 5. Send professional removal email
     const fullReason = buildRemovalReason(category, reason);

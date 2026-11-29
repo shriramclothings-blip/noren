@@ -4,6 +4,7 @@
  */
 
 const { pool } = require('../config/db');
+const { invalidate } = require('../services/cacheService');
 const { sendMail } = require('../services/mailService');
 const {
   sellerWelcome, sellerKYCSubmitted, sellerProductSubmitted,
@@ -443,6 +444,17 @@ const updateSellerProduct = async (req, res) => {
           if (v.size) await pool.query(`INSERT INTO src_seller_product_variants (product_id,size,stock,extra_price) VALUES ($1,$2,$3,$4)`, [id, v.size, parseInt(v.stock)||0, parseFloat(v.extra_price)||0]);
         }
       }
+    }
+
+    // ── BUG FIX: if the product was live (approved) and is now pending re-review,
+    //    hide it from the website immediately by clearing the product cache ───
+    if (currentStatus === 'approved' && prod.rows[0].platform_product_id) {
+      await pool.query(
+        `UPDATE src_products SET status='pending', updated_at=NOW() WHERE id=$1`,
+        [prod.rows[0].platform_product_id]
+      ).catch(() => {});
+      await invalidate('products:*').catch(() => {});
+      await invalidate('categories:*').catch(() => {});
     }
 
     await sellerAudit(req.user.id, 'seller', sp.rows[0].id, 'product_updated', 'seller_product', id, prod.rows[0], req.body, req.ip);

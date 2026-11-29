@@ -2480,6 +2480,20 @@ const initDB = async () => {
       ALTER TABLE src_products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
     `).catch(() => {});
 
+    // 4k. Add product_code to src_products — unique human-readable identifier
+    //     Backfill any existing approved products that don't have a code yet.
+    await client.query(`
+      ALTER TABLE src_products ADD COLUMN IF NOT EXISTS product_code VARCHAR(20);
+    `).catch(() => {});
+    await client.query(`
+      UPDATE src_products
+      SET product_code = 'PRD-' || LPAD(id::TEXT, 6, '0')
+      WHERE product_code IS NULL;
+    `).catch(() => {});
+    await client.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_src_products_product_code ON src_products(product_code);
+    `).catch(() => {});
+
     console.log('✅ Phase 4 — Seller Marketplace schema applied');
     try {
       const { runSocialMigration } = require('../scripts/migrate_noren_messaging');
