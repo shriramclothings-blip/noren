@@ -25,8 +25,13 @@ export default function InfluencerHome({ profile }) {
   useEffect(() => {
     setLoading(true);
     api.get(`/influencer/me/dashboard?range=${range}`)
-      .then(r => setData(r.data))
-      .catch(() => {})
+      .then(r => {
+        console.log('Dashboard API Response:', r.data);
+        setData(r.data);
+      })
+      .catch(err => {
+        console.error('Dashboard API Error:', err);
+      })
       .finally(() => setLoading(false));
   }, [range]);
 

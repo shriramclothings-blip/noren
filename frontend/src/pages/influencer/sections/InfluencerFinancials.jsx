@@ -743,9 +743,15 @@ export default function InfluencerFinancials() {
         api.get('/influencer/me/withdrawal-requests'),
         api.get('/influencer/me/dashboard?range=90d'),
       ]);
-      if (finRes.status  === 'fulfilled') setFinancial(finRes.value.data);
+      if (finRes.status  === 'fulfilled') {
+        console.log('Financial API Response:', finRes.value.data);
+        setFinancial(finRes.value.data);
+      }
       if (reqRes.status  === 'fulfilled') setRequests(reqRes.value.data.requests || []);
-      if (dashRes.status === 'fulfilled') setDashboard(dashRes.value.data);
+      if (dashRes.status === 'fulfilled') {
+        console.log('Dashboard (Financials) API Response:', dashRes.value.data);
+        setDashboard(dashRes.value.data);
+      }
     } catch {}
     finally { setLoading(false); }
   }, []);
@@ -757,6 +763,15 @@ export default function InfluencerFinancials() {
   const pendingWithdrawals = Number(dashboard?.pending_withdrawal || 0);
   const available   = Number(dashboard?.available_balance || 0);
   const withdrawable = Math.max(0, available - pendingWithdrawals);
+
+  console.log('Financials Calculations:', {
+    earned,
+    paidOut,
+    pendingWithdrawals,
+    available,
+    withdrawable,
+    dashboard
+  });
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:20 }}>
