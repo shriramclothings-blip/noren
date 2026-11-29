@@ -47,7 +47,6 @@ function DetailModal({ req, onClose, onUpdated }) {
   const [note,    setNote]    = useState(req.admin_note || '');
   const [txnRef,  setTxnRef]  = useState(req.transaction_ref || '');
   const [saving,  setSaving]  = useState(false);
-  const [showQr,  setShowQr]  = useState(false);
 
   const methodInfo = METHODS[req.payment_method] || { label: req.payment_method, Icon: Wallet, color:'#6b7280', bg:'#f3f4f6' };
   const pd = req.payment_details || {};
@@ -112,18 +111,61 @@ function DetailModal({ req, onClose, onUpdated }) {
             </div>
           </div>
 
-          {/* UPI QR if available */}
-          {req.upi_qr_url && (
-            <div style={{ background:'#f5f3ff', border:'1px solid #ddd6fe', borderRadius:12, padding:'14px 16px' }}>
-              <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom: showQr?12:0 }}>
-                <div style={{ fontSize:12, fontWeight:700, color:'#5b21b6', display:'flex', alignItems:'center', gap:6 }}>
-                  <QrCode size={14}/> UPI QR Code Available
+          {/* UPI QR — always visible when available, with download */}
+          {req.upi_qr_url ? (
+            <div style={{ background:'#f5f3ff', border:'2px solid #ddd6fe', borderRadius:14, padding:'16px' }}>
+              <div style={{ display:'flex', alignItems:'center', gap:7, marginBottom:14 }}>
+                <div style={{ width:30, height:30, borderRadius:8, background:'#ede9fe', display:'flex', alignItems:'center', justifyContent:'center' }}>
+                  <QrCode size={15} color="#7c3aed"/>
                 </div>
-                <button onClick={() => setShowQr(s=>!s)} style={{ ...btn('#f5f3ff','#5b21b6'), padding:'5px 12px', border:'1px solid #ddd6fe' }}>
-                  {showQr ? 'Hide' : 'View QR'}
-                </button>
+                <div>
+                  <div style={{ fontSize:13, fontWeight:700, color:'#5b21b6' }}>UPI QR Code</div>
+                  <div style={{ fontSize:11, color:'#8b5cf6' }}>Scan to send payment directly</div>
+                </div>
+                <span style={{ marginLeft:'auto', display:'inline-flex', alignItems:'center', gap:4, fontSize:11, fontWeight:700, color:'#15803d', background:'#dcfce7', padding:'3px 9px', borderRadius:100 }}>
+                  <CheckCircle size={11}/> Active
+                </span>
               </div>
-              {showQr && <img src={req.upi_qr_url} alt="UPI QR" style={{ width:160, height:160, objectFit:'contain', border:'2px solid #ddd6fe', borderRadius:10, background:'#fff', display:'block' }}/>}
+              <div style={{ display:'flex', gap:16, alignItems:'flex-start', flexWrap:'wrap' }}>
+                {/* QR Image */}
+                <div style={{ background:'#fff', border:'2px solid #c4b5fd', borderRadius:12, padding:8, flexShrink:0 }}>
+                  <img
+                    src={req.upi_qr_url}
+                    alt="UPI QR Code"
+                    style={{ width:150, height:150, objectFit:'contain', display:'block', borderRadius:6 }}
+                  />
+                </div>
+                {/* Actions + details */}
+                <div style={{ flex:1, minWidth:120, display:'flex', flexDirection:'column', gap:8 }}>
+                  {pd.upi_id && (
+                    <div style={{ background:'#fff', border:'1px solid #ddd6fe', borderRadius:9, padding:'9px 12px' }}>
+                      <div style={{ fontSize:10, color:'#8b5cf6', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.07em', marginBottom:3 }}>UPI ID</div>
+                      <div style={{ fontSize:13, fontWeight:700, color:'#1a1a18', wordBreak:'break-all' }}>{pd.upi_id}</div>
+                    </div>
+                  )}
+                  {pd.name && (
+                    <div style={{ background:'#fff', border:'1px solid #ddd6fe', borderRadius:9, padding:'9px 12px' }}>
+                      <div style={{ fontSize:10, color:'#8b5cf6', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.07em', marginBottom:3 }}>Name</div>
+                      <div style={{ fontSize:13, fontWeight:600, color:'#374151' }}>{pd.name}</div>
+                    </div>
+                  )}
+                  {/* Download button */}
+                  <a
+                    href={req.upi_qr_url}
+                    download={`upi-qr-${req.display_name || req.id}.png`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ display:'inline-flex', alignItems:'center', gap:6, padding:'8px 14px', borderRadius:9, background:'#7c3aed', color:'#fff', fontSize:12, fontWeight:700, textDecoration:'none', marginTop:4 }}
+                  >
+                    <QrCode size={13}/> Download QR
+                  </a>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div style={{ background:'#f9fafb', border:'1px solid #e5e7eb', borderRadius:12, padding:'12px 16px', display:'flex', alignItems:'center', gap:10 }}>
+              <QrCode size={16} color="#d1d5db"/>
+              <span style={{ fontSize:12, color:'#9ca3af' }}>No UPI QR uploaded by this influencer yet</span>
             </div>
           )}
 

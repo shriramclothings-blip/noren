@@ -138,10 +138,152 @@ function OverviewTab({ financial, earned, available, pendingReqs, paidOut, reque
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+//  INLINE UPI QR — embedded inside the UPI payment method form
+// ═══════════════════════════════════════════════════════════════════════════
+function InlineUpiQr({ currentQr, onUpload }) {
+  const [file,      setFile]      = useState(null);
+  const [preview,   setPreview]   = useState(null);
+  const [uploading, setUploading] = useState(false);
+  const [showCurrent, setShowCurrent] = useState(false);
+
+  const handleFile = e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    if (!f.type.startsWith('image/')) return toast.error('Upload an image file (PNG/JPG)');
+    if (f.size > 5 * 1024 * 1024)    return toast.error('Max file size is 5 MB');
+    setFile(f);
+    setPreview(URL.createObjectURL(f));
+  };
+
+  const handleUpload = async () => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('upi_qr', file);
+      const res = await api.post('/influencer/me/upi-qr', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      toast.success('UPI QR saved!');
+      onUpload(res.data.upi_qr_url);
+      setFile(null);
+      setPreview(null);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const cancel = () => { setFile(null); setPreview(null); };
+
+  return (
+    <div style={{ border:'1.5px dashed #ddd6fe', borderRadius:12, padding:'16px', background:'#faf8ff' }}>
+      {/* Header row */}
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:12 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:7 }}>
+          <div style={{ width:28, height:28, borderRadius:8, background:'#f5f3ff', display:'flex', alignItems:'center', justifyContent:'center' }}>
+            <QrCode size={15} color="#7c3aed"/>
+          </div>
+          <div>
+            <div style={{ fontSize:12, fontWeight:700, color:'#374151' }}>UPI QR Code</div>
+            <div style={{ fontSize:11, color:'#9ca3af' }}>Admin scans this to send payments</div>
+          </div>
+        </div>
+        {/* Status badge */}
+        {currentQr && !preview && (
+          <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:11, fontWeight:700, color:'#15803d', background:'#dcfce7', padding:'3px 10px', borderRadius:100 }}>
+            <CheckCircle size={11}/> Active
+          </span>
+        )}
+      </div>
+
+      {/* Current QR preview (collapsible) */}
+      {currentQr && !preview && (
+        <div style={{ marginBottom:12 }}>
+          <button onClick={() => setShowCurrent(s => !s)}
+            style={{ display:'flex', alignItems:'center', gap:5, fontSize:11, color:'#7c3aed', background:'none', border:'none', cursor:'pointer', fontWeight:600, padding:0, marginBottom: showCurrent ? 10 : 0 }}>
+            <QrCode size={12}/>
+            {showCurrent ? 'Hide current QR' : 'View current QR'}
+          </button>
+          {showCurrent && (
+            <div style={{ display:'flex', alignItems:'flex-start', gap:12 }}>
+              <img
+                src={currentQr}
+                alt="Current UPI QR"
+                style={{ width:110, height:110, objectFit:'contain', border:'2px solid #ddd6fe', borderRadius:10, background:'#fff', display:'block', flexShrink:0 }}
+              />
+              <div style={{ fontSize:11, color:'#6b7280', lineHeight:1.6, paddingTop:4 }}>
+                This is your currently active QR code.<br/>
+                Upload a new one below to replace it.<br/>
+                Only the latest upload is used for payments.
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* New upload preview */}
+      {preview && (
+        <div style={{ display:'flex', alignItems:'flex-start', gap:12, marginBottom:12, padding:'10px 12px', background:'#f5f3ff', borderRadius:10, border:'1px solid #ddd6fe' }}>
+          <img
+            src={preview}
+            alt="New QR preview"
+            style={{ width:90, height:90, objectFit:'contain', border:'2px solid #c4b5fd', borderRadius:9, background:'#fff', flexShrink:0 }}
+          />
+          <div style={{ flex:1 }}>
+            <div style={{ fontSize:12, fontWeight:700, color:'#5b21b6', marginBottom:4 }}>New QR ready to upload</div>
+            <div style={{ fontSize:11, color:'#6b7280', marginBottom:10 }}>
+              {file?.name} · {(file?.size / 1024).toFixed(0)} KB
+            </div>
+            <div style={{ display:'flex', gap:7 }}>
+              <button
+                onClick={handleUpload}
+                disabled={uploading}
+                style={{ display:'inline-flex', alignItems:'center', gap:5, padding:'7px 14px', borderRadius:8, border:'none', background:'#7c3aed', color:'#fff', fontSize:12, fontWeight:700, cursor:'pointer', opacity:uploading?0.7:1 }}
+              >
+                {uploading
+                  ? <><RefreshCw size={12} style={{ animation:'spin 1s linear infinite' }}/> Uploading…</>
+                  : <><Upload size={12}/> Save QR</>
+                }
+              </button>
+              <button onClick={cancel}
+                style={{ padding:'7px 12px', borderRadius:8, border:'1px solid #ddd6fe', background:'#fff', fontSize:12, cursor:'pointer', color:'#6b7280' }}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Upload trigger */}
+      {!preview && (
+        <label htmlFor="inline-upi-qr"
+          style={{ display:'flex', alignItems:'center', gap:10, padding:'11px 14px', borderRadius:9, border:'1.5px solid #c4b5fd', background:'#fff', cursor:'pointer', transition:'background .15s' }}
+          onMouseEnter={e => e.currentTarget.style.background='#f5f3ff'}
+          onMouseLeave={e => e.currentTarget.style.background='#fff'}
+        >
+          <div style={{ width:34, height:34, borderRadius:9, background:'#f5f3ff', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>
+            <Upload size={16} color="#7c3aed"/>
+          </div>
+          <div style={{ flex:1 }}>
+            <div style={{ fontSize:12, fontWeight:700, color:'#5b21b6' }}>
+              {currentQr ? 'Replace QR Code' : 'Upload QR Code'}
+            </div>
+            <div style={{ fontSize:11, color:'#9ca3af' }}>PNG or JPG · max 5 MB</div>
+          </div>
+          <span style={{ fontSize:11, fontWeight:700, color:'#7c3aed', background:'#f5f3ff', padding:'4px 10px', borderRadius:7, border:'1px solid #ddd6fe', flexShrink:0 }}>Browse</span>
+          <input id="inline-upi-qr" type="file" accept="image/*" onChange={handleFile} style={{ display:'none' }}/>
+        </label>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 //  PAYMENT METHOD TAB
 // ═══════════════════════════════════════════════════════════════════════════
-function PaymentMethodTab({ financial, onSave }) {
-  const [method,  setMethod]  = useState(financial?.payment_method || '');
+function PaymentMethodTab({ financial, onSave }) {  const [method,  setMethod]  = useState(financial?.payment_method || '');
   const [details, setDetails] = useState(financial?.payment_details || {});
   const [taxInfo, setTaxInfo] = useState(financial?.tax_info || {});
   const [saving,  setSaving]  = useState(false);
@@ -207,6 +349,11 @@ function PaymentMethodTab({ financial, onSave }) {
               <label style={lbl}>Registered Name</label>
               <input style={inp()} placeholder="Name linked to UPI" value={details.name||''} onChange={e => setD('name',e.target.value)} />
             </div>
+            {/* Inline QR upload */}
+            <InlineUpiQr
+              currentQr={financial?.upi_qr_url}
+              onUpload={(url) => onSave({ upi_qr_url: url })}
+            />
           </div>
         )}
 
