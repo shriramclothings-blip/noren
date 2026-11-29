@@ -17,8 +17,9 @@ const STEPS = ['Business Info', 'Address', 'Bank Details'];
 // Validation utilities for Indian business documents
 const validateGST = (gst) => {
   if (!gst) return true; // optional
-  // GST format: 2 digit state + 10 digit PAN + 1 entity code + 1 checksum = 15 chars
-  return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9]{1}[Z]{1}[0-9]{1}$/.test(gst.toUpperCase().trim());
+  // GST format: 2 digit state + 10 digit PAN + 1 entity number + Z + 1 checksum
+  // 13th char is always Z; last char can be digit or letter
+  return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(gst.toUpperCase().trim());
 };
 
 const validatePAN = (pan) => {
@@ -80,7 +81,7 @@ export default function Onboarding() {
         return false;
       }
       if (form.gst_number && !validateGST(form.gst_number)) {
-        toast.error('GST number format invalid (e.g., 22AAAAA0000A1Z5)');
+        toast.error('Invalid GST number. Enter a valid 15-character GST (e.g., 27AAPFU0939F1ZV)');
         return false;
       }
       if (form.pan_number && !validatePAN(form.pan_number)) {
