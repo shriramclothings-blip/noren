@@ -1,29 +1,16 @@
 /**
- * Database-backed Auth State for Baileys 6.7.x
+ * Database-backed Auth State for Baileys 6.7.7
  *
  * Stores WhatsApp session in PostgreSQL (wa_instances.session_data JSONB)
  * instead of the filesystem so sessions survive Render/container restarts.
- *
- * Key rules this file obeys for Baileys 6.7.x:
- *  1. keys.set() MUST be async and return a Promise. Baileys calls
- *     `await keys.set(...)` in the Signal layer during pairing.
- *     A sync set() causes silent key-loss → "please try again" after scan.
- *  2. Wrap the raw store with makeCacheableSignalKeyStore() so Baileys
- *     gets the in-memory LRU cache + Mutex it uses for concurrent ops.
- *  3. pg returns JSONB as an already-parsed JS object. Re-stringify before
- *     JSON.parse with BufferJSON.reviver to restore Buffer types.
  */
 
 const {
     initAuthCreds,
     BufferJSON,
-    proto,
-    makeCacheableSignalKeyStore
+    proto
 } = require('@whiskeysockets/baileys');
-const pino     = require('pino');
 const { pool } = require('../config/db');
-
-const logger = pino({ level: 'silent' });
 
 // ─── serialization ────────────────────────────────────────────────────────────
 
@@ -48,10 +35,10 @@ function deserialize(obj) {
 // ─── main ─────────────────────────────────────────────────────────────────────
 
 async function useDatabaseAuthState(instanceName) {
-    console.log(`🔑 Loading auth state: ${instanceName}`);
+    console.log(`🔑 [${instanceName}] Loading auth state from database...`);
 
     let creds;
-    let rawKeys = {};   // flat map  "type-id" → value
+    let keys = {};
 
     // Load saved session from DB
     try {
@@ -62,107 +49,98 @@ async function useDatabaseAuthState(instanceName) {
 
         if (rows.length && rows[0].session_data) {
             const saved = deserialize(rows[0].session_data);
-
             if (saved?.creds) {
-                creds   = saved.creds;
-                rawKeys = saved.keys || {};
-                const n = Object.keys(rawKeys).length;
-                console.log(`✅ Session loaded: ${instanceName} (${n} keys)`);
-
-                // 0 keys + creds = interrupted mid-pairing. Clear and re-QR.
-                if (n === 0) {
-                    console.warn(`⚠️  0 keys for ${instanceName} — clearing corrupted session`);
-                    await pool.query(
-                        `UPDATE wa_instances SET session_data = NULL,
-                             updated_at = CURRENT_TIMESTAMP
-                         WHERE instance_name = $1`, [instanceName]
-                    );
-                    creds   = initAuthCreds();
-                    rawKeys = {};
-                }
+                creds = saved.creds;
+                keys = saved.keys || {};
+                console.log(`✅ [${instanceName}] Session loaded: ${Object.keys(keys).length} keys`);
             } else {
-                console.log(`🆕 Invalid session data — fresh creds: ${instanceName}`);
-                creds = initAuthCreds(); rawKeys = {};
+                console.log(`🆕 [${instanceName}] Invalid session data — creating fresh credentials`);
+                creds = initAuthCreds();
             }
         } else {
-            console.log(`🆕 No session — fresh creds: ${instanceName}`);
+            console.log(`🆕 [${instanceName}] No session — creating fresh credentials`);
             creds = initAuthCreds();
-            rawKeys = {};
-            console.log(`🔍 Fresh creds fields: ${Object.keys(creds).join(', ')}`);
-            console.log(`🔍 Fresh creds.me: ${JSON.stringify(creds.me)}`);
-            console.log(`🔍 Fresh creds.signedIdentityKey: ${creds.signedIdentityKey ? 'EXISTS' : 'NULL'}`);
         }
     } catch (err) {
-        console.error(`❌ Load session error (${instanceName}):`, err.message);
-        creds = initAuthCreds(); rawKeys = {};
+        console.error(`❌ [${instanceName}] Load session error:`, err.message);
+        creds = initAuthCreds();
     }
 
-    // Persist creds + keys to DB
-    const saveCreds = async () => {
+    // Write to DB
+    const writeData = async (data, file) => {
+        keys[file] = data;
+        await saveState();
+    };
+
+    // Remove from DB
+    const removeData = async (file) => {
+        delete keys[file];
+        await saveState();
+    };
+
+    // Read from memory
+    const readData = async (file) => {
+        return keys[file] || null;
+    };
+
+    // Save complete state
+    const saveState = async () => {
         try {
-            const payload = serialize({ creds, keys: rawKeys });
+            const payload = serialize({ creds, keys });
             await pool.query(
-                `UPDATE wa_instances SET session_data = $1,
-                     updated_at = CURRENT_TIMESTAMP
+                `UPDATE wa_instances SET session_data = $1, updated_at = CURRENT_TIMESTAMP
                  WHERE instance_name = $2`,
                 [payload, instanceName]
             );
-            console.log(`💾 [${instanceName}] Saved to DB: ${Object.keys(rawKeys).length} keys, creds fields: ${Object.keys(creds).length}`);
+            console.log(`💾 [${instanceName}] Saved to DB: ${Object.keys(keys).length} keys`);
         } catch (err) {
-            console.error(`❌ saveCreds error (${instanceName}):`, err.message);
+            console.error(`❌ [${instanceName}] Save error:`, err.message);
         }
     };
 
-    // Raw key store — set() is async so Baileys' awaits complete properly
-    const rawStore = {
-        async get(type, ids) {
-            console.log(`🔍 [${instanceName}] keys.get() called: type=${type}, ids=[${ids.join(', ')}]`);
-            const out = {};
-            for (const id of ids) {
-                let v = rawKeys[`${type}-${id}`];
-                if (v !== undefined) {
-                    if (type === 'app-state-sync-key') {
-                        v = proto.Message.AppStateSyncKeyData.fromObject(v);
+    // Save credentials
+    const saveCreds = async () => {
+        await saveState();
+    };
+
+    return {
+        state: {
+            creds,
+            keys: {
+                get: async (type, ids) => {
+                    console.log(`🔍 [${instanceName}] keys.get(${type}, [${ids.join(', ')}])`);
+                    const data = {};
+                    await Promise.all(
+                        ids.map(async (id) => {
+                            let value = await readData(`${type}-${id}.json`);
+                            if (type === 'app-state-sync-key' && value) {
+                                value = proto.Message.AppStateSyncKeyData.fromObject(value);
+                            }
+                            data[id] = value;
+                        })
+                    );
+                    console.log(`✅ [${instanceName}] keys.get() returned ${Object.keys(data).filter(k => data[k]).length} keys`);
+                    return data;
+                },
+                set: async (data) => {
+                    console.log(`🔑 [${instanceName}] keys.set() START with categories: ${Object.keys(data).join(', ')}`);
+                    const tasks = [];
+                    let count = 0;
+                    for (const category in data) {
+                        for (const id in data[category]) {
+                            const value = data[category][id];
+                            const file = `${category}-${id}.json`;
+                            tasks.push(value ? writeData(value, file) : removeData(file));
+                            if (value) count++;
+                        }
                     }
-                    out[id] = v;
+                    await Promise.all(tasks);
+                    console.log(`✅ [${instanceName}] keys.set() completed: saved ${count} keys, total now: ${Object.keys(keys).length}`);
                 }
             }
-            console.log(`🔍 [${instanceName}] keys.get() returning ${Object.keys(out).length} keys`);
-            return out;
         },
-
-        async set(data) {
-            const types = Object.keys(data);
-            console.log(`🔑 [${instanceName}] keys.set() called with types: ${types.join(', ')}`);
-            let dirty = false;
-            let keysAdded = 0;
-            for (const type in data) {
-                for (const id in data[type]) {
-                    const v = data[type][id];
-                    if (v != null) {
-                        rawKeys[`${type}-${id}`] = v;
-                        dirty = true;
-                        keysAdded++;
-                    } else if (`${type}-${id}` in rawKeys) {
-                        delete rawKeys[`${type}-${id}`];
-                        dirty = true;
-                    }
-                }
-            }
-            if (dirty) {
-                console.log(`🔑 [${instanceName}] keys.set() saving: +${keysAdded} keys, total=${Object.keys(rawKeys).length}`);
-                await saveCreds();
-            } else {
-                console.log(`🔑 [${instanceName}] keys.set() no changes, skipping save`);
-            }
-        }
+        saveCreds
     };
-
-    // Don't wrap - return raw store directly for Baileys 6.7.7
-    // The makeCacheableSignalKeyStore wrapper might be interfering
-    const keys = rawStore;
-
-    return { state: { creds, keys }, saveCreds };
 }
 
 module.exports = { useDatabaseAuthState };
