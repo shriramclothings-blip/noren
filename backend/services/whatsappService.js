@@ -155,7 +155,7 @@ class WhatsAppService {
                 auth: state,
                 browser: ['Chrome', 'Desktop', '120.0.6099.129'],
                 printQRInTerminal: true,  // Also log QR to server console
-                logger: pino({ level: 'fatal' }),
+                logger: pino({ level: 'info' }),  // Show info logs to debug connection issues
                 waWebSocketUrl: 'wss://web.whatsapp.com/ws/chat',
                 connectTimeoutMs: 60000,
                 keepAliveIntervalMs: 25000,
@@ -184,6 +184,13 @@ class WhatsAppService {
                 console.log(`🎯 [${instanceName}] connection.update fired with keys: ${Object.keys(update).join(', ')}`);
                 this.handleConnectionUpdate(instanceName, update);
             });
+            
+            // Add error handler to catch WebSocket errors
+            sock.ev.on('error', err => {
+                console.error(`💥 [${instanceName}] Socket error:`, err.message);
+                console.error(`Stack:`, err.stack);
+            });
+            
             sock.ev.on('creds.update', async () => {
                 console.log(`🔐 [${instanceName}] creds.update fired, keys in creds: ${Object.keys(state.creds).join(', ')}`);
                 await saveCreds();
