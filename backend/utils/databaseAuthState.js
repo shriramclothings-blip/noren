@@ -86,7 +86,11 @@ async function useDatabaseAuthState(instanceName) {
             }
         } else {
             console.log(`🆕 No session — fresh creds: ${instanceName}`);
-            creds = initAuthCreds(); rawKeys = {};
+            creds = initAuthCreds();
+            rawKeys = {};
+            console.log(`🔍 Fresh creds fields: ${Object.keys(creds).join(', ')}`);
+            console.log(`🔍 Fresh creds.me: ${JSON.stringify(creds.me)}`);
+            console.log(`🔍 Fresh creds.signedIdentityKey: ${creds.signedIdentityKey ? 'EXISTS' : 'NULL'}`);
         }
     } catch (err) {
         console.error(`❌ Load session error (${instanceName}):`, err.message);

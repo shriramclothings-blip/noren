@@ -136,33 +136,20 @@ class WhatsAppService {
             // Load auth state from DB
             const { state, saveCreds } = await useDatabaseAuthState(instanceName);
 
-            // Use the version bundled with Baileys 6.7.24
-            // Baileys 6.7.24 ships with [2, 3000, 1043857760]
-            const version = [2, 3000, 1043857760];
-            console.log(`📋 Using Baileys bundled WA Web version: ${version.join('.')}`);
-
+            // WhatsApp Web version - DO NOT SPECIFY, let Baileys use its default
+            // Baileys 6.7.24 has built-in DEFAULT_CONNECTION_CONFIG with the right version
             console.log(`🔧 Creating WhatsApp socket for ${instanceName}…`);
 
             const sock = makeWASocket({
-                version,
                 auth: state,
-                browser: Browsers.ubuntu('Chrome'),
-                printQRInTerminal: false,
-                logger: pino({ level: 'silent' }),
-                markOnlineOnConnect: true,
+                // Use the EXACT browser config from Baileys defaults
+                browser: ['NOREN Fashion', 'Chrome', '120.0.0.0'],
+                printQRInTerminal: true,  // Also print to terminal for debugging
+                logger: pino({ level: 'fatal' }),  // Only fatal errors
+                // Keep defaults for most things
+                markOnlineOnConnect: false,  // Don't mark online immediately
                 syncFullHistory: false,
-                // Longer timeouts for QR scan pairing
-                connectTimeoutMs: 120_000,     // 2 minutes
-                keepAliveIntervalMs: 10_000,   // ping every 10s
-                qrTimeout: 120_000,            // 2 min QR expiry
-                // Message handling
-                getMessage: async () => ({ conversation: 'Message not available' }),
-                // Reduce noise
-                shouldSyncHistoryMessage: () => false,
-                emitOwnEvents: false,
-                fireInitQueries: true,
-                generateHighQualityLinkPreview: false,
-                appStateMacVerification: { patch: false, snapshot: false }
+                getMessage: async () => undefined
             });
 
             // Register in memory BEFORE attaching event listeners
