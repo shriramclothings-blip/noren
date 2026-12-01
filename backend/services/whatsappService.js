@@ -14,15 +14,19 @@
  *     (3s → 6s → 12s → 24s → 48s), capped at 5 attempts.
  *
  * Key design decisions:
- *   - fetchLatestWaWebVersion() is used instead of fetchLatestBaileysVersion()
- *     so the socket always advertises the current WA Web version.
- *     This is the primary fix for 405 "Connection Failure" on fresh sessions.
+ *   - Version [2, 3000, 1046643169] is explicitly specified because
+ *     the bundled version in Baileys is outdated and causes 405 errors.
+ *   - Crypto fallback patch is applied to handle Rust bridge failures
+ *     on Linux environments (Render).
  *   - Socket is explicitly end()ed before removing from memory to stop
  *     stale event callbacks firing on a deleted instance.
  *   - Queue processor skips silently when no connected instance exists.
  *
  * @module services/whatsappService
  */
+
+// Apply crypto fallback patch BEFORE importing Baileys
+require('../patches/apply-baileys-patches');
 
 const makeWASocket       = require('@whiskeysockets/baileys').default;
 const {

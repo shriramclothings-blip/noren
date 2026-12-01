@@ -1,6 +1,10 @@
 /**
- * Quick test: Can Baileys 7.x create a socket without crashing?
+ * Quick test: Can Baileys 7.x create a socket with crypto fallback?
  */
+
+// Apply patch FIRST
+require('./patches/apply-baileys-patches');
+
 const makeWASocket = require('@whiskeysockets/baileys').default;
 const { DisconnectReason, Browsers, initAuthCreds } = require('@whiskeysockets/baileys');
 const pino = require('pino');

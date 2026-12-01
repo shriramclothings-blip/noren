@@ -116,6 +116,7 @@ async function useDatabaseAuthState(instanceName) {
     // Raw key store — set() is async so Baileys' awaits complete properly
     const rawStore = {
         async get(type, ids) {
+            console.log(`🔍 [${instanceName}] keys.get() called: type=${type}, ids=[${ids.join(', ')}]`);
             const out = {};
             for (const id of ids) {
                 let v = rawKeys[`${type}-${id}`];
@@ -126,10 +127,13 @@ async function useDatabaseAuthState(instanceName) {
                     out[id] = v;
                 }
             }
+            console.log(`🔍 [${instanceName}] keys.get() returning ${Object.keys(out).length} keys`);
             return out;
         },
 
         async set(data) {
+            const types = Object.keys(data);
+            console.log(`🔑 [${instanceName}] keys.set() called with types: ${types.join(', ')}`);
             let dirty = false;
             let keysAdded = 0;
             for (const type in data) {
@@ -146,8 +150,10 @@ async function useDatabaseAuthState(instanceName) {
                 }
             }
             if (dirty) {
-                console.log(`🔑 [${instanceName}] keys.set() called: +${keysAdded} keys, total=${Object.keys(rawKeys).length}`);
+                console.log(`🔑 [${instanceName}] keys.set() saving: +${keysAdded} keys, total=${Object.keys(rawKeys).length}`);
                 await saveCreds();
+            } else {
+                console.log(`🔑 [${instanceName}] keys.set() no changes, skipping save`);
             }
         }
     };
