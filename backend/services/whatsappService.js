@@ -147,19 +147,12 @@ class WhatsAppService {
             console.log(`🔧 Creating WhatsApp socket for ${instanceName}…`);
 
             const sock = makeWASocket({
-                version,  // CRITICAL: must specify recent version
+                version,  // Override with recent version
                 auth: state,
-                browser: ['Chrome', 'Desktop', '120.0.6099.129'],
-                printQRInTerminal: true,  // Also log QR to server console
-                logger: pino({ level: 'info' }),  // Show info logs to debug connection issues
-                waWebSocketUrl: 'wss://web.whatsapp.com/ws/chat',
-                connectTimeoutMs: 60000,
-                keepAliveIntervalMs: 25000,
-                markOnlineOnConnect: false,
-                syncFullHistory: false,
-                fireInitQueries: true,
-                emitOwnEvents: false,
-                getMessage: async () => undefined
+                browser: ['Chrome', 'Desktop', '120.0'],
+                printQRInTerminal: true,
+                logger: pino({ level: 'fatal' }),  // Suppress logs except fatal errors
+                // Use Baileys defaults for everything else
             });
 
             // Register in memory BEFORE attaching event listeners
