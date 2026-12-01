@@ -158,8 +158,9 @@ async function useDatabaseAuthState(instanceName) {
         }
     };
 
-    // Wrap with Baileys' LRU cache + Mutex layer
-    const keys = makeCacheableSignalKeyStore(rawStore, logger);
+    // Don't wrap - return raw store directly for Baileys 6.7.7
+    // The makeCacheableSignalKeyStore wrapper might be interfering
+    const keys = rawStore;
 
     return { state: { creds, keys }, saveCreds };
 }
