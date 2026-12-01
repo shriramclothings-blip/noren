@@ -160,15 +160,21 @@ class WhatsAppService {
             
             const fileAuth = await useMultiFileAuthState(authDir);
 
+            // Use current WhatsApp Web version (checked from https://web.whatsapp.com/check-update)
+            // Format: [major, minor, patch] from "2.MINOR.PATCH"
+            const version = [2, 2413, 51];
+            console.log(`📋 Using WA Web version: ${version.join('.')}`);
+
             console.log(`🔧 Creating WhatsApp socket for ${instanceName}…`);
 
             const sock = makeWASocket({
+                version,
                 auth: fileAuth.state,
-                printQRInTerminal: true,
-                logger: pino({ level: 'silent' }),
                 browser: Browsers.ubuntu('Chrome'),
-                // Let Baileys use its default WA Web version - it's tested to work
+                logger: pino({ level: 'silent' }),
                 markOnlineOnConnect: false,
+                syncFullHistory: false,
+                // Important: don't use printQRInTerminal, it's deprecated
             });
 
             // Register in memory BEFORE attaching event listeners
@@ -192,7 +198,19 @@ class WhatsAppService {
                 this.handleConnectionUpdate(instanceName, update);
             });
             
-            // Add error handler to catch WebSocket errors
+            // Catch WebSocket errors
+            sock.ev.on('connection.update', async (update) => {
+                if (update.lastDisconnect?.error) {
+                    const error = update.lastDisconnect.error;
+                    console.log(`⚠️  [${instanceName}] Connection error details:`, {
+                        name: error.name,
+                        message: error.message,
+                        code: error.output?.statusCode,
+                        payload: error.output?.payload
+                    });
+                }
+            });
+            
             sock.ev.on('error', err => {
                 console.error(`💥 [${instanceName}] Socket error:`, err.message);
                 console.error(`Stack:`, err.stack);
@@ -202,7 +220,18 @@ class WhatsAppService {
                 const inst = this.instances.get(instanceName);
                 if (!inst) return;
                 
-                console.log(`🔐 [${instanceName}] creds.update fired, keys in creds: ${Object.keys(inst.fileAuth.state.creds).join(', ')}`);
+                const hasNoiseKey = !!inst.fileAuth.state.creds.noiseKey;
+                const hasSignedIdentityKey = !!inst.fileAuth.state.creds.signedIdentityKey;
+                const hasMe = !!inst.fileAuth.state.creds.me;
+                
+                console.log(`🔐 [${instanceName}] creds.update fired:`, {
+                    totalKeys: Object.keys(inst.fileAuth.state.creds).length,
+                    hasNoiseKey,
+                    hasSignedIdentityKey,
+                    hasMe,
+                    meId: inst.fileAuth.state.creds.me?.id
+                });
+                
                 await inst.fileAuth.saveCreds();
                 console.log(`✅ [${instanceName}] creds.update saved to filesystem`);
             });
