@@ -624,44 +624,21 @@ exports.markMessageRead = async (req, res) => {
 module.exports = exports;
 
 /**
- * Reset/Clear WhatsApp instance session
+ * Reset/Clear WhatsApp instance session and generate a fresh QR code
  * POST /api/whatsapp/instances/:instanceName/reset
+ *
+ * Wipes session_data, phone_number and qr_code from the DB, removes the
+ * in-memory socket, then immediately starts a new createInstance() so a
+ * fresh QR code is ready within seconds.
  */
 exports.resetInstance = async (req, res) => {
     try {
         const { instanceName } = req.params;
-        
-        // Clear from memory
-        const whatsappService = getWhatsAppService();
-        const instance = whatsappService.instances.get(instanceName);
-        if (instance) {
-            try {
-                await instance.socket.logout();
-            } catch (e) {
-                // Ignore logout errors
-            }
-            whatsappService.instances.delete(instanceName);
-        }
-        
-        // Clear from database
-        await pool.query(
-            `UPDATE wa_instances 
-             SET status = 'disconnected',
-                 session_data = NULL,
-                 qr_code = NULL,
-                 phone_number = NULL,
-                 disconnected_at = CURRENT_TIMESTAMP,
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE instance_name = $1`,
-            [instanceName]
-        );
-        
-        console.log(`🧹 Instance ${instanceName} reset successfully`);
-        
-        res.json({
-            success: true,
-            message: 'Instance reset successfully. You can now generate a new QR code.'
-        });
+        const whatsappService  = getWhatsAppService();
+
+        const result = await whatsappService.resetInstance(instanceName);
+
+        res.json(result);
     } catch (error) {
         console.error('Error resetting instance:', error);
         res.status(500).json({

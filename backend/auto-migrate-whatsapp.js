@@ -1,6 +1,8 @@
 /**
- * Auto-migrate WhatsApp tables on server startup
- * This ensures WhatsApp tables exist before the app starts
+ * Auto-migrate WhatsApp tables on server startup.
+ * - Creates all WhatsApp tables if they don't exist yet
+ * - Adds the session_restored_at column if upgrading from an older schema
+ * - Inserts default settings and templates
  */
 
 const { pool } = require('./config/db');
@@ -18,7 +20,8 @@ async function autoMigrateWhatsApp() {
         `);
         
         if (checkTable.rows[0].exists) {
-            console.log('✅ WhatsApp tables already exist');
+            console.log('✅ WhatsApp tables already exist — checking for schema upgrades...');
+            await _applySchemaUpgrades();
             return;
         }
         
@@ -251,9 +254,40 @@ Was this you?
         console.log('✅ Default templates inserted');
         console.log('🎉 WhatsApp setup complete!');
 
+        // Run upgrades after fresh create as well (idempotent)
+        await _applySchemaUpgrades();
+
     } catch (error) {
         console.error('❌ WhatsApp migration error:', error.message);
         console.log('⚠️ WhatsApp features will be disabled');
+    }
+}
+
+/**
+ * Apply additive schema upgrades to an already-existing WhatsApp schema.
+ * Every ALTER is wrapped in a column-existence check so it is safe to run
+ * on every server startup.
+ */
+async function _applySchemaUpgrades() {
+    try {
+        // v2: add session_restored_at to wa_instances (tracks last DB-restore time)
+        const colCheck = await pool.query(`
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name  = 'wa_instances'
+                  AND column_name = 'session_restored_at'
+            );
+        `);
+
+        if (!colCheck.rows[0].exists) {
+            await pool.query(`
+                ALTER TABLE wa_instances
+                ADD COLUMN session_restored_at TIMESTAMP;
+            `);
+            console.log('✅ Schema upgrade: added wa_instances.session_restored_at');
+        }
+    } catch (err) {
+        console.error('⚠️ Schema upgrade error (non-fatal):', err.message);
     }
 }
 
