@@ -307,9 +307,15 @@ class WhatsAppService {
                 // 405 = WA server rejected the connection (outdated version or IP issue)
                 const HARD_REJECT = [401, 403, 405, 428, 440];
                 // Transient — safe to retry
-                const TRANSIENT   = [500, 503, 515];
+                // 515 is "restart required" but if we're still in QR phase (no keys saved yet),
+                // treat it as a hard reject to avoid infinite reconnect loops.
+                const TRANSIENT   = [500, 503];
 
                 if (HARD_REJECT.includes(statusCode) || !shouldReconnect) {
+                    await this._clearSessionFully(instanceName, statusCode);
+                } else if (statusCode === 515) {
+                    // 515 during QR phase = client out of sync with server, needs full reset
+                    console.warn(`⚠️  515 during pairing phase — clearing session instead of reconnecting`);
                     await this._clearSessionFully(instanceName, statusCode);
                 } else if (TRANSIENT.includes(statusCode) || shouldReconnect) {
                     await this._scheduleReconnect(instanceName, statusCode);
