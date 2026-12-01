@@ -103,7 +103,7 @@ async function useDatabaseAuthState(instanceName) {
                  WHERE instance_name = $2`,
                 [payload, instanceName]
             );
-            console.log(`💾 [${instanceName}] Saved to DB: ${Object.keys(rawKeys).length} keys`);
+            console.log(`💾 [${instanceName}] Saved to DB: ${Object.keys(rawKeys).length} keys, creds fields: ${Object.keys(creds).length}`);
         } catch (err) {
             console.error(`❌ saveCreds error (${instanceName}):`, err.message);
         }

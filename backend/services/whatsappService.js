@@ -27,7 +27,6 @@
 const makeWASocket       = require('@whiskeysockets/baileys').default;
 const {
     DisconnectReason,
-    fetchLatestWaWebVersion,   // ← live WA version, not bundled lib version
     Browsers,
     delay
 } = require('@whiskeysockets/baileys');
@@ -137,43 +136,33 @@ class WhatsAppService {
             // Load auth state from DB
             const { state, saveCreds } = await useDatabaseAuthState(instanceName);
 
-            // ── CRITICAL FIX: use fetchLatestWaWebVersion() not fetchLatestBaileysVersion()
-            // fetchLatestBaileysVersion() returns the version bundled in the npm package,
-            // which can be outdated and cause WhatsApp to reject the connection with 405.
-            // fetchLatestWaWebVersion() fetches the real current version from WA's servers.
-            let version;
-            try {
-                const verResult = await fetchLatestWaWebVersion();
-                version = verResult.version;
-                console.log(`📋 WA Web version: ${version.join('.')}`);
-            } catch (verErr) {
-                // Fallback: use a known-good recent version
-                version = [2, 3000, 1023064867];
-                console.warn(`⚠️  Could not fetch latest WA version (${verErr.message}), using fallback ${version.join('.')}`);
-            }
+            // Use the version bundled with Baileys 6.7.24
+            // Baileys 6.7.24 ships with [2, 3000, 1043857760]
+            const version = [2, 3000, 1043857760];
+            console.log(`📋 Using Baileys bundled WA Web version: ${version.join('.')}`);
 
             console.log(`🔧 Creating WhatsApp socket for ${instanceName}…`);
 
             const sock = makeWASocket({
                 version,
-                auth:  state,
-                // Use macOS/Chrome fingerprint — most accepted by WA servers
-                browser: Browsers.macOS('Chrome'),
-                printQRInTerminal:          false,
-                logger:                     pino({ level: 'silent' }),
-                markOnlineOnConnect:        true,
-                syncFullHistory:            false,
-                defaultQueryTimeoutMs:      undefined,
-                connectTimeoutMs:           60_000,
-                keepAliveIntervalMs:        25_000,
-                emitOwnEvents:              false,
-                fireInitQueries:            true,
+                auth: state,
+                browser: Browsers.ubuntu('Chrome'),
+                printQRInTerminal: false,
+                logger: pino({ level: 'silent' }),
+                markOnlineOnConnect: true,
+                syncFullHistory: false,
+                // Longer timeouts for QR scan pairing
+                connectTimeoutMs: 120_000,     // 2 minutes
+                keepAliveIntervalMs: 10_000,   // ping every 10s
+                qrTimeout: 120_000,            // 2 min QR expiry
+                // Message handling
+                getMessage: async () => ({ conversation: 'Message not available' }),
+                // Reduce noise
+                shouldSyncHistoryMessage: () => false,
+                emitOwnEvents: false,
+                fireInitQueries: true,
                 generateHighQualityLinkPreview: false,
-                shouldSyncHistoryMessage:   () => false,
-                getMessage:                 async () => ({ conversation: 'Message not available' }),
-                retryRequestDelayMs:        250,
-                maxMsgRetryCount:           3,
-                appStateMacVerification:    { patch: false, snapshot: false }
+                appStateMacVerification: { patch: false, snapshot: false }
             });
 
             // Register in memory BEFORE attaching event listeners
@@ -187,11 +176,15 @@ class WhatsAppService {
             });
 
             console.log(`✅ WhatsApp socket created for ${instanceName}`);
+            console.log(`🔌 Socket methods available: ${Object.keys(sock).filter(k => typeof sock[k] === 'function').slice(0, 10).join(', ')}...`);
+            console.log(`📢 Socket events available: ${sock.ev ? 'YES' : 'NO'}`);
 
-            sock.ev.on('connection.update', update =>
-                this.handleConnectionUpdate(instanceName, update));
-            sock.ev.on('creds.update', async (update) => {
-                console.log(`🔐 [${instanceName}] creds.update fired — saving...`);
+            sock.ev.on('connection.update', update => {
+                console.log(`🎯 [${instanceName}] connection.update fired with keys: ${Object.keys(update).join(', ')}`);
+                this.handleConnectionUpdate(instanceName, update);
+            });
+            sock.ev.on('creds.update', async () => {
+                console.log(`🔐 [${instanceName}] creds.update fired, keys in creds: ${Object.keys(state.creds).join(', ')}`);
                 await saveCreds();
                 console.log(`✅ [${instanceName}] creds.update saved`);
             });
@@ -232,12 +225,17 @@ class WhatsAppService {
             console.log(`📡 Connection update for ${instanceName}:`, {
                 connection,
                 hasQR:    !!qr,
-                hasError: !!lastDisconnect?.error
+                hasError: !!lastDisconnect?.error,
+                isNewLogin: !!update.isNewLogin,
+                receivedPendingNotifications: !!update.receivedPendingNotifications,
+                allUpdateKeys: Object.keys(update)
             });
 
             // ── QR Code ──────────────────────────────────────────────────────
             if (qr) {
-                console.log(`📱 QR Code generated for ${instanceName}`);
+                console.log(`📱 QR Code generated for ${instanceName}, waiting for scan...`);
+                console.log(`📝 QR string length: ${qr.length}, prefix: ${qr.substring(0, 20)}...`);
+                console.log(`🔗 Socket state: ws=${instance.socket.ws?.readyState}, isOpen=${instance.socket.ws?.readyState === 1}`);
                 try {
                     const QRCode    = require('qrcode');
                     const qrDataUrl = await QRCode.toDataURL(qr);
