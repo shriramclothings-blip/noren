@@ -31,8 +31,17 @@ const {
     delay
 } = require('@whiskeysockets/baileys');
 const { useDatabaseAuthState } = require('../utils/databaseAuthState');
-const pino   = require('pino');
+const { useMultiFileAuthState } = require('@whiskeysockets/baileys');
+const path = require('path');
+const fs = require('fs');
+const pino = require('pino');
 const { pool } = require('../config/db');
+
+// Create temp directory for auth states
+const AUTH_TEMP_DIR = path.join(__dirname, '..', '.auth_states');
+if (!fs.existsSync(AUTH_TEMP_DIR)) {
+    fs.mkdirSync(AUTH_TEMP_DIR, { recursive: true });
+}
 
 class WhatsAppService {
     constructor() {
@@ -181,9 +190,12 @@ class WhatsAppService {
             });
             
             sock.ev.on('creds.update', async () => {
-                console.log(`🔐 [${instanceName}] creds.update fired, keys in creds: ${Object.keys(state.creds).join(', ')}`);
-                await saveCreds();
-                console.log(`✅ [${instanceName}] creds.update saved`);
+                console.log(`🔐 [${instanceName}] creds.update fired, keys in creds: ${Object.keys(fileAuth.state.creds).join(', ')}`);
+                await fileAuth.saveCreds();
+                
+                // Also save to database for persistence
+                await this._saveSessionToDB(instanceName, authDir);
+                console.log(`✅ [${instanceName}] creds.update saved to filesystem and DB`);
             });
             sock.ev.on('messages.upsert', ({ messages, type }) =>
                 this.handleIncomingMessages(instanceName, messages, type));
@@ -321,6 +333,32 @@ class WhatsAppService {
             console.error(`❌ CRITICAL in handleConnectionUpdate(${instanceName}):`, err);
             const inst = this.instances.get(instanceName);
             if (inst) inst.lastError = `Critical error: ${err.message}`;
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Helper: Save file-based session to database
+    // ─────────────────────────────────────────────────────────────────────────
+    
+    async _saveSessionToDB(instanceName, authDir) {
+        try {
+            const files = fs.readdirSync(authDir);
+            const sessionData = {};
+            
+            for (const file of files) {
+                const content = fs.readFileSync(path.join(authDir, file), 'utf8');
+                sessionData[file] = JSON.parse(content);
+            }
+            
+            await pool.query(
+                `UPDATE wa_instances SET session_data = $1, updated_at = CURRENT_TIMESTAMP
+                 WHERE instance_name = $2`,
+                [sessionData, instanceName]
+            );
+            
+            console.log(`💾 [${instanceName}] Session backed up to database (${files.length} files)`);
+        } catch (err) {
+            console.error(`❌ [${instanceName}] Failed to backup session:`, err.message);
         }
     }
 
