@@ -322,7 +322,9 @@ class WhatsAppService {
 
     /**
      * Wipe the session completely from memory AND database.
-     * Next createInstance() call will start fresh and show a new QR.
+     * Does NOT auto-restart — the admin must call createInstance() or use
+     * the Reset button to get a new QR.  This prevents reconnect loops on
+     * hard-rejected sessions.
      */
     async _clearSessionFully(instanceName, statusCode) {
         console.log(`🚪 ${instanceName} session hard-rejected (code ${statusCode}) — wiping session`);
@@ -331,7 +333,7 @@ class WhatsAppService {
         this.instances.delete(instanceName);
         this.reconnectAttempts.delete(instanceName);
 
-        // 2. Wipe session_data, phone, QR from DB — keep the row so the UI can show 'disconnected'
+        // 2. Wipe session_data, phone, QR from DB — keep the row so the UI shows 'disconnected'
         await pool.query(
             `UPDATE wa_instances
              SET status              = 'disconnected',
@@ -344,7 +346,7 @@ class WhatsAppService {
             [instanceName]
         );
 
-        console.log(`🧹 Session fully wiped for ${instanceName} — ready for new QR scan`);
+        console.log(`🧹 Session fully wiped for ${instanceName} — go to admin panel and click "Generate QR" to reconnect`);
     }
 
     /**
@@ -393,22 +395,23 @@ class WhatsAppService {
      * Hard-reset an instance:
      *   1. Logout + remove from memory
      *   2. Wipe session_data, phone, QR from DB
-     *   3. Immediately start a new createInstance() so a fresh QR appears
+     *   3. Wait 2 s for WA servers to register the logout
+     *   4. Start a new createInstance() so a fresh QR appears
      *
      * This is what the admin "Reset / Generate New QR" button calls.
      */
     async resetInstance(instanceName) {
         console.log(`🔁 Manual reset requested for ${instanceName}`);
 
-        // Graceful logout
+        // Graceful logout — tell WA server this session is gone
         const instance = this.instances.get(instanceName);
         if (instance) {
-            try { await instance.socket.logout(); } catch (_) { /* ignore */ }
+            try { await instance.socket.logout(); } catch (_) { /* ignore — socket may already be dead */ }
             this.instances.delete(instanceName);
         }
         this.reconnectAttempts.delete(instanceName);
 
-        // Wipe DB session
+        // Wipe entire session from DB
         await pool.query(
             `UPDATE wa_instances
              SET status              = 'disconnected',
@@ -423,16 +426,16 @@ class WhatsAppService {
 
         console.log(`🧹 ${instanceName} wiped — starting fresh connection for new QR`);
 
-        // Start fresh immediately → QR will appear within seconds
-        setImmediate(() => {
+        // Wait 2 s so WA servers register the logout before we reconnect
+        setTimeout(() => {
             this.createInstance(instanceName).catch(err =>
                 console.error(`❌ Post-reset createInstance failed for ${instanceName}:`, err.message)
             );
-        });
+        }, 2000);
 
         return {
             success: true,
-            message: 'Instance reset. A new QR code is being generated — refresh status in a moment.'
+            message: 'Instance reset. A new QR code is being generated — refresh status in a few seconds.'
         };
     }
 
@@ -575,6 +578,12 @@ class WhatsAppService {
         if (this.isProcessingQueue || this.messageQueue.length === 0) return;
         if (this.messagesSentThisMinute >= this.rateLimitPerMinute) return;
 
+        // Skip silently — no connected instance available yet.
+        // Items stay in the queue and will be processed once a connection opens.
+        const hasConnectedInstance = [...this.instances.values()]
+            .some(inst => inst.state === 'connected');
+        if (!hasConnectedInstance) return;
+
         this.isProcessingQueue = true;
         try {
             const batchSize = Math.min(
@@ -585,6 +594,14 @@ class WhatsAppService {
             const batch = this.messageQueue.splice(0, batchSize);
 
             for (const item of batch) {
+                // Check the specific instance is connected before each send
+                const inst = this.instances.get(item.instanceName);
+                if (!inst || inst.state !== 'connected') {
+                    // Put it back — will retry on next tick when connected
+                    this.messageQueue.unshift(item);
+                    continue;
+                }
+
                 try {
                     const instRow = await pool.query(
                         'SELECT id FROM wa_instances WHERE instance_name = $1',
@@ -623,22 +640,26 @@ class WhatsAppService {
                     await delay(1000);
 
                 } catch (err) {
-                    console.error('Error processing queue item:', err);
+                    const retryCount = (item.retryCount || 0) + 1;
+                    item.retryCount  = retryCount;
 
-                    await pool.query(
-                        `UPDATE wa_message_logs
-                         SET status       = 'failed',
-                             error_message = $1,
-                             failed_at    = CURRENT_TIMESTAMP,
-                             retry_count  = retry_count + 1,
-                             updated_at   = CURRENT_TIMESTAMP
-                         WHERE recipient_phone = $2 AND status = 'pending'`,
-                        [err.message, item.recipientPhone]
-                    );
-
-                    if ((item.retryCount || 0) < 3) {
-                        item.retryCount = (item.retryCount || 0) + 1;
+                    if (retryCount <= 3) {
+                        // Re-queue for retry — don't log as error yet
+                        console.warn(`⚠️ Queue item failed (attempt ${retryCount}/3), will retry: ${err.message}`);
                         this.messageQueue.push(item);
+                    } else {
+                        // Exhausted retries — mark failed in DB
+                        console.error(`❌ Queue item permanently failed after 3 retries (${item.recipientPhone}): ${err.message}`);
+                        await pool.query(
+                            `UPDATE wa_message_logs
+                             SET status        = 'failed',
+                                 error_message = $1,
+                                 failed_at     = CURRENT_TIMESTAMP,
+                                 retry_count   = retry_count + 1,
+                                 updated_at    = CURRENT_TIMESTAMP
+                             WHERE recipient_phone = $2 AND status = 'pending'`,
+                            [err.message, item.recipientPhone]
+                        ).catch(() => {});
                     }
                 }
             }
