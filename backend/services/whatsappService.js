@@ -142,11 +142,24 @@ class WhatsAppService {
                 );
             }
 
-            // Load auth state from DB
-            const { state, saveCreds } = await useDatabaseAuthState(instanceName);
+            // Use file-based auth state for pairing (required by Baileys for encryption keys)
+            const authDir = path.join(AUTH_TEMP_DIR, instanceName);
+            if (!fs.existsSync(authDir)) {
+                fs.mkdirSync(authDir, { recursive: true });
+            }
+            
+            // Try to restore session from database to filesystem
+            const hasExistingSession = await this._restoreSessionFromDB(instanceName, authDir);
+            if (hasExistingSession) {
+                console.log(`♻️  [${instanceName}] Using restored session from database`);
+            } else {
+                console.log(`🆕 [${instanceName}] No session — creating fresh credentials`);
+            }
+            
+            console.log(`📂 Using file-based auth state from: ${authDir}`);
+            
+            const fileAuth = await useMultiFileAuthState(authDir);
 
-            // WhatsApp Web version - DO NOT SPECIFY, let Baileys use its default
-            // Baileys 6.7.24 has built-in DEFAULT_CONNECTION_CONFIG with the right version
             // WhatsApp Web version - MUST be recent or WA servers reject with 405
             // Baileys' bundled version [2, 3000, 1043857760] is outdated (causes 405)
             // Use a recent December 2024 version that WhatsApp servers accept
@@ -157,7 +170,7 @@ class WhatsAppService {
 
             const sock = makeWASocket({
                 version,  // Override with recent version
-                auth: state,
+                auth: fileAuth.state,
                 browser: ['Chrome', 'Desktop', '120.0'],
                 printQRInTerminal: true,
                 logger: pino({ level: 'fatal' }),  // Suppress logs except fatal errors
@@ -167,6 +180,8 @@ class WhatsAppService {
             // Register in memory BEFORE attaching event listeners
             this.instances.set(instanceName, {
                 socket:      sock,
+                fileAuth:    fileAuth,  // Store for event handlers
+                authDir:     authDir,   // Store for backup
                 state:       'connecting',
                 qr:          null,
                 phoneNumber: null,
@@ -190,12 +205,12 @@ class WhatsAppService {
             });
             
             sock.ev.on('creds.update', async () => {
-                console.log(`🔐 [${instanceName}] creds.update fired, keys in creds: ${Object.keys(fileAuth.state.creds).join(', ')}`);
-                await fileAuth.saveCreds();
+                const inst = this.instances.get(instanceName);
+                if (!inst) return;
                 
-                // Also save to database for persistence
-                await this._saveSessionToDB(instanceName, authDir);
-                console.log(`✅ [${instanceName}] creds.update saved to filesystem and DB`);
+                console.log(`🔐 [${instanceName}] creds.update fired, keys in creds: ${Object.keys(inst.fileAuth.state.creds).join(', ')}`);
+                await inst.fileAuth.saveCreds();
+                console.log(`✅ [${instanceName}] creds.update saved to filesystem`);
             });
             sock.ev.on('messages.upsert', ({ messages, type }) =>
                 this.handleIncomingMessages(instanceName, messages, type));
@@ -284,6 +299,15 @@ class WhatsAppService {
 
                 console.log(`📞 Phone number: ${phoneNumber}`);
 
+                // Backup session to database for persistence across deployments
+                try {
+                    console.log(`💾 Backing up session to database...`);
+                    await this._saveSessionToDB(instanceName, instance.authDir);
+                    console.log(`✅ Session backed up to database`);
+                } catch (backupErr) {
+                    console.error(`⚠️  Session backup failed (non-fatal):`, backupErr.message);
+                }
+
                 await pool.query(
                     `UPDATE wa_instances
                      SET status              = 'connected',
@@ -359,6 +383,43 @@ class WhatsAppService {
             console.log(`💾 [${instanceName}] Session backed up to database (${files.length} files)`);
         } catch (err) {
             console.error(`❌ [${instanceName}] Failed to backup session:`, err.message);
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Helper: Restore session from database to filesystem
+    // ─────────────────────────────────────────────────────────────────────────
+    
+    async _restoreSessionFromDB(instanceName, authDir) {
+        try {
+            const result = await pool.query(
+                `SELECT session_data FROM wa_instances WHERE instance_name = $1`,
+                [instanceName]
+            );
+            
+            if (result.rows.length === 0 || !result.rows[0].session_data) {
+                console.log(`ℹ️  [${instanceName}] No session data in database`);
+                return false;
+            }
+            
+            const sessionData = result.rows[0].session_data;
+            
+            // Create auth directory if it doesn't exist
+            if (!fs.existsSync(authDir)) {
+                fs.mkdirSync(authDir, { recursive: true });
+            }
+            
+            // Write each file from database to filesystem
+            for (const [filename, content] of Object.entries(sessionData)) {
+                const filePath = path.join(authDir, filename);
+                fs.writeFileSync(filePath, JSON.stringify(content, null, 2));
+            }
+            
+            console.log(`✅ [${instanceName}] Session restored from database to filesystem (${Object.keys(sessionData).length} files)`);
+            return true;
+        } catch (err) {
+            console.error(`❌ [${instanceName}] Failed to restore session from DB:`, err.message);
+            return false;
         }
     }
 
