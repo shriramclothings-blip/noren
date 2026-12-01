@@ -28,7 +28,8 @@ const makeWASocket       = require('@whiskeysockets/baileys').default;
 const {
     DisconnectReason,
     Browsers,
-    delay
+    delay,
+    fetchLatestBaileysVersion
 } = require('@whiskeysockets/baileys');
 const { useDatabaseAuthState } = require('../utils/databaseAuthState');
 const { useMultiFileAuthState } = require('@whiskeysockets/baileys');
@@ -160,10 +161,9 @@ class WhatsAppService {
             
             const fileAuth = await useMultiFileAuthState(authDir);
 
-            // Use version from Baileys master (known working as of Jan 2025)
-            // Format: [2, 3000, BUILD_NUMBER]
-            const version = [2, 3000, 1056491763];
-            console.log(`📋 Using WA Web version: ${version.join('.')}`);
+            // Fetch latest WA Web version from Baileys
+            const { version, isLatest } = await fetchLatestBaileysVersion();
+            console.log(`📋 Using WA Web version: ${version.join('.')} (isLatest: ${isLatest})`);
 
             console.log(`🔧 Creating WhatsApp socket for ${instanceName}…`);
 
