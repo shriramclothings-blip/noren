@@ -190,7 +190,11 @@ class WhatsAppService {
 
             sock.ev.on('connection.update', update =>
                 this.handleConnectionUpdate(instanceName, update));
-            sock.ev.on('creds.update', saveCreds);
+            sock.ev.on('creds.update', async (update) => {
+                console.log(`🔐 [${instanceName}] creds.update fired — saving...`);
+                await saveCreds();
+                console.log(`✅ [${instanceName}] creds.update saved`);
+            });
             sock.ev.on('messages.upsert', ({ messages, type }) =>
                 this.handleIncomingMessages(instanceName, messages, type));
             sock.ev.on('messages.update', updates =>

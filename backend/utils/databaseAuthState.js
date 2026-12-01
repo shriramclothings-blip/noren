@@ -96,12 +96,14 @@ async function useDatabaseAuthState(instanceName) {
     // Persist creds + keys to DB
     const saveCreds = async () => {
         try {
+            const payload = serialize({ creds, keys: rawKeys });
             await pool.query(
                 `UPDATE wa_instances SET session_data = $1,
                      updated_at = CURRENT_TIMESTAMP
                  WHERE instance_name = $2`,
-                [serialize({ creds, keys: rawKeys }), instanceName]
+                [payload, instanceName]
             );
+            console.log(`💾 [${instanceName}] Saved to DB: ${Object.keys(rawKeys).length} keys`);
         } catch (err) {
             console.error(`❌ saveCreds error (${instanceName}):`, err.message);
         }
@@ -125,19 +127,24 @@ async function useDatabaseAuthState(instanceName) {
 
         async set(data) {
             let dirty = false;
+            let keysAdded = 0;
             for (const type in data) {
                 for (const id in data[type]) {
                     const v = data[type][id];
                     if (v != null) {
                         rawKeys[`${type}-${id}`] = v;
                         dirty = true;
+                        keysAdded++;
                     } else if (`${type}-${id}` in rawKeys) {
                         delete rawKeys[`${type}-${id}`];
                         dirty = true;
                     }
                 }
             }
-            if (dirty) await saveCreds();   // await here — caller gets resolved Promise
+            if (dirty) {
+                console.log(`🔑 [${instanceName}] keys.set() called: +${keysAdded} keys, total=${Object.keys(rawKeys).length}`);
+                await saveCreds();
+            }
         }
     };
 
