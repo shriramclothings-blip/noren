@@ -138,20 +138,23 @@ class WhatsAppService {
 
             // WhatsApp Web version - DO NOT SPECIFY, let Baileys use its default
             // Baileys 6.7.24 has built-in DEFAULT_CONNECTION_CONFIG with the right version
+            // WhatsApp Web version - MUST be recent or WA servers reject with 405
+            // Baileys' bundled version [2, 3000, 1043857760] is outdated (causes 405)
+            // Use a recent December 2024 version that WhatsApp servers accept
+            const version = [2, 3000, 1046643169];
+            console.log(`📋 Using WA Web version: ${version.join('.')}`);
+
             console.log(`🔧 Creating WhatsApp socket for ${instanceName}…`);
 
             const sock = makeWASocket({
+                version,  // CRITICAL: must specify recent version
                 auth: state,
-                // Use simple browser ID
-                browser: ['NOREN', 'Chrome', '120.0'],
-                printQRInTerminal: true,
+                browser: ['Chrome', 'Desktop', '120.0.6099.129'],
+                printQRInTerminal: true,  // Also log QR to server console
                 logger: pino({ level: 'fatal' }),
-                // Explicit WebSocket config
                 waWebSocketUrl: 'wss://web.whatsapp.com/ws/chat',
-                // Connection timing
                 connectTimeoutMs: 60000,
                 keepAliveIntervalMs: 25000,
-                // Minimal config
                 markOnlineOnConnect: false,
                 syncFullHistory: false,
                 fireInitQueries: true,
