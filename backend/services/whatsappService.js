@@ -160,9 +160,9 @@ class WhatsAppService {
             
             const fileAuth = await useMultiFileAuthState(authDir);
 
-            // Use current WhatsApp Web version (checked from https://web.whatsapp.com/check-update)
-            // Format: [major, minor, patch] from "2.MINOR.PATCH"
-            const version = [2, 2413, 51];
+            // Use version from Baileys master (known working as of Jan 2025)
+            // Format: [2, 3000, BUILD_NUMBER]
+            const version = [2, 3000, 1056491763];
             console.log(`📋 Using WA Web version: ${version.join('.')}`);
 
             console.log(`🔧 Creating WhatsApp socket for ${instanceName}…`);
@@ -174,7 +174,6 @@ class WhatsAppService {
                 logger: pino({ level: 'silent' }),
                 markOnlineOnConnect: false,
                 syncFullHistory: false,
-                // Important: don't use printQRInTerminal, it's deprecated
             });
 
             // Register in memory BEFORE attaching event listeners
