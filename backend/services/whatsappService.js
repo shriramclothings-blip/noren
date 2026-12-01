@@ -142,13 +142,20 @@ class WhatsAppService {
 
             const sock = makeWASocket({
                 auth: state,
-                // Use the EXACT browser config from Baileys defaults
-                browser: ['NOREN Fashion', 'Chrome', '120.0.0.0'],
-                printQRInTerminal: true,  // Also print to terminal for debugging
-                logger: pino({ level: 'fatal' }),  // Only fatal errors
-                // Keep defaults for most things
-                markOnlineOnConnect: false,  // Don't mark online immediately
+                // Use simple browser ID
+                browser: ['NOREN', 'Chrome', '120.0'],
+                printQRInTerminal: true,
+                logger: pino({ level: 'fatal' }),
+                // Explicit WebSocket config
+                waWebSocketUrl: 'wss://web.whatsapp.com/ws/chat',
+                // Connection timing
+                connectTimeoutMs: 60000,
+                keepAliveIntervalMs: 25000,
+                // Minimal config
+                markOnlineOnConnect: false,
                 syncFullHistory: false,
+                fireInitQueries: true,
+                emitOwnEvents: false,
                 getMessage: async () => undefined
             });
 
