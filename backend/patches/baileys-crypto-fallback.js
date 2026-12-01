@@ -12,25 +12,42 @@ const crypto = require('crypto');
  * Pure JS implementation using Node.js crypto.hkdfSync
  */
 function hkdf(buffer, expandedLength, info) {
-    const salt = info?.salt || Buffer.alloc(0);
-    const infoBuffer = typeof info?.info === 'string' ? Buffer.from(info.info) : (info?.info || Buffer.alloc(0));
-    
-    const result = crypto.hkdfSync(
-        'sha256',
-        buffer,
-        salt,
-        infoBuffer,
-        expandedLength
-    );
-    
-    return Buffer.from(result);
+    try {
+        console.log(`🔐 [CRYPTO FALLBACK] hkdf called: buffer=${buffer?.length}B, expand=${expandedLength}, salt=${info?.salt?.length || 0}B, info=${info?.info?.length || 0}B`);
+        
+        const salt = info?.salt || Buffer.alloc(0);
+        const infoBuffer = typeof info?.info === 'string' ? Buffer.from(info.info) : (info?.info || Buffer.alloc(0));
+        
+        const result = crypto.hkdfSync(
+            'sha256',
+            buffer,
+            salt,
+            infoBuffer,
+            expandedLength
+        );
+        
+        console.log(`✅ [CRYPTO FALLBACK] hkdf succeeded: output=${result.length}B`);
+        return Buffer.from(result);
+    } catch (err) {
+        console.error(`❌ [CRYPTO FALLBACK] hkdf FAILED:`, err.message);
+        console.error(`Stack:`, err.stack);
+        throw err;
+    }
 }
 
 /**
  * MD5 hash
  */
 function md5(buffer) {
-    return crypto.createHash('md5').update(buffer).digest();
+    try {
+        console.log(`🔐 [CRYPTO FALLBACK] md5 called: buffer=${buffer?.length}B`);
+        const result = crypto.createHash('md5').update(buffer).digest();
+        console.log(`✅ [CRYPTO FALLBACK] md5 succeeded: output=${result.length}B`);
+        return result;
+    } catch (err) {
+        console.error(`❌ [CRYPTO FALLBACK] md5 FAILED:`, err.message);
+        throw err;
+    }
 }
 
 module.exports = { hkdf, md5 };
