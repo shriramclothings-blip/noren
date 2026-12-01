@@ -4,47 +4,45 @@
  *
  * Session strategy:
  *   - Auth state is stored in PostgreSQL (wa_instances.session_data) via
- *     databaseAuthState.js, NOT in /tmp.  This means sessions survive
- *     container restarts / Render redeployments without any manual QR scan.
- *   - On startup, restoreSessionsFromDB() reads every 'connected' or
- *     'connecting' instance from the DB and reconnects them automatically.
- *   - When WhatsApp sends a hard-reject code (401, 403, 405, 428, 440) the
- *     session_data is wiped from the DB and the instance is marked
- *     'disconnected', ready for a fresh QR scan.
- *   - Transient errors (500, 503, 515) are retried with exponential backoff
- *     (3 s → 6 s → 12 s → 24 s → 48 s), capped at 5 attempts.
+ *     databaseAuthState.js, NOT in /tmp.  Sessions survive container
+ *     restarts / Render redeployments without any manual QR scan.
+ *   - On startup, restoreSessionsFromDB() finds every previously-connected
+ *     instance and reconnects automatically using the saved session.
+ *   - Hard-reject codes (401, 403, 405, 428, 440) wipe session_data from
+ *     DB and stop — the admin clicks "Generate QR" to start fresh.
+ *   - Transient errors (500, 503, 515) retry with exponential backoff
+ *     (3s → 6s → 12s → 24s → 48s), capped at 5 attempts.
  *
- * Features:
- *   - Multi-instance support
- *   - DB-persisted session (survives redeployment)
- *   - Automatic startup reconnection
- *   - Automatic reconnection after transient errors
- *   - Clean reset: wipes DB session + generates fresh QR
- *   - Rate limiting (20 msg/min)
- *   - Message queuing with retry
- *   - QR code generation to DB
+ * Key design decisions:
+ *   - fetchLatestWaWebVersion() is used instead of fetchLatestBaileysVersion()
+ *     so the socket always advertises the current WA Web version.
+ *     This is the primary fix for 405 "Connection Failure" on fresh sessions.
+ *   - Socket is explicitly end()ed before removing from memory to stop
+ *     stale event callbacks firing on a deleted instance.
+ *   - Queue processor skips silently when no connected instance exists.
  *
  * @module services/whatsappService
  */
 
-const makeWASocket = require('@whiskeysockets/baileys').default;
+const makeWASocket       = require('@whiskeysockets/baileys').default;
 const {
     DisconnectReason,
-    fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,   // ← live WA version, not bundled lib version
+    Browsers,
     delay
 } = require('@whiskeysockets/baileys');
 const { useDatabaseAuthState } = require('../utils/databaseAuthState');
-const pino = require('pino');
+const pino   = require('pino');
 const { pool } = require('../config/db');
 
 class WhatsAppService {
     constructor() {
-        this.instances        = new Map();   // instanceName → { socket, state, qr, phoneNumber, ... }
-        this.messageQueue     = [];
-        this.isProcessingQueue = false;
-        this.rateLimitPerMinute   = 20;
+        this.instances          = new Map();  // instanceName → { socket, state, qr, phoneNumber, ... }
+        this.messageQueue       = [];
+        this.isProcessingQueue  = false;
+        this.rateLimitPerMinute = 20;
         this.messagesSentThisMinute = 0;
-        this.reconnectAttempts    = new Map(); // instanceName → attempt count
+        this.reconnectAttempts  = new Map();  // instanceName → attempt count
         this.maxReconnectAttempts = 5;
 
         this._initializeAsync();
@@ -57,16 +55,11 @@ class WhatsAppService {
 
     async _initializeAsync() {
         try {
-            // Rate-limit reset
             setInterval(() => { this.messagesSentThisMinute = 0; }, 60000);
-            // Queue processor
             setInterval(() => this.processQueue(), 3000);
-
             this.initialized = true;
             console.log('✅ WhatsApp Service timers started');
-
-            // Restore sessions after a short boot delay
-            // (gives the DB pool time to settle on first startup)
+            // Give DB pool 5 s to settle before restoring sessions
             setTimeout(() => this.restoreSessionsFromDB(), 5000);
         } catch (err) {
             console.error('⚠️ WhatsApp Service init error (non-fatal):', err.message);
@@ -74,21 +67,19 @@ class WhatsAppService {
     }
 
     /**
-     * On every server startup, reconnect instances that were previously
-     * connected or were in the middle of connecting.  Because auth state is
-     * stored in the DB, no QR scan is needed — Baileys resumes the existing
-     * session transparently.
+     * On every server boot, reconnect instances that have saved session_data.
+     * Baileys will resume the existing WA session silently — no QR needed.
      */
     async restoreSessionsFromDB() {
         try {
             console.log('🔄 Restoring WhatsApp sessions from database...');
 
             const result = await pool.query(
-                `SELECT instance_name, status, session_data
-                 FROM wa_instances
-                 WHERE is_active = true
-                   AND status IN ('connected', 'connecting', 'reconnecting')
-                   AND session_data IS NOT NULL`
+                `SELECT instance_name
+                 FROM   wa_instances
+                 WHERE  is_active    = true
+                   AND  status       IN ('connected', 'connecting', 'reconnecting')
+                   AND  session_data IS NOT NULL`
             );
 
             if (result.rows.length === 0) {
@@ -96,20 +87,19 @@ class WhatsAppService {
                 return;
             }
 
-            console.log(`📦 Found ${result.rows.length} session(s) to restore`);
+            console.log(`📦 Restoring ${result.rows.length} session(s)…`);
 
             for (const row of result.rows) {
-                // Stagger reconnects by 2 s each to avoid hammering WA servers
-                await delay(2000);
+                await delay(2000);   // stagger — avoid hammering WA servers
                 try {
-                    console.log(`🔄 Restoring session: ${row.instance_name}`);
+                    console.log(`🔄 Restoring: ${row.instance_name}`);
                     await this.createInstance(row.instance_name);
                 } catch (err) {
                     console.error(`❌ Failed to restore ${row.instance_name}:`, err.message);
                 }
             }
         } catch (err) {
-            console.error('❌ Error restoring sessions from DB:', err.message);
+            console.error('❌ Error restoring sessions:', err.message);
         }
     }
 
@@ -117,23 +107,18 @@ class WhatsAppService {
     // Instance lifecycle
     // ─────────────────────────────────────────────────────────────────────────
 
-    /**
-     * Create (or reconnect) a WhatsApp instance.
-     * Auth state is loaded from / saved to the database.
-     */
     async createInstance(instanceName) {
         try {
             if (this.instances.has(instanceName)) {
-                console.log(`⚠️  Instance ${instanceName} already exists in memory, skipping`);
+                console.log(`⚠️  Instance ${instanceName} already in memory — skipping`);
                 return { success: false, message: 'Instance already exists' };
             }
 
-            // Upsert row in DB
+            // Upsert DB row
             const existing = await pool.query(
                 'SELECT id FROM wa_instances WHERE instance_name = $1',
                 [instanceName]
             );
-
             if (existing.rows.length === 0) {
                 await pool.query(
                     `INSERT INTO wa_instances (instance_name, status)
@@ -149,46 +134,62 @@ class WhatsAppService {
                 );
             }
 
-            // Load auth state from DB (no filesystem needed)
+            // Load auth state from DB
             const { state, saveCreds } = await useDatabaseAuthState(instanceName);
-            const { version }          = await fetchLatestBaileysVersion();
 
-            console.log(`🔧 Creating WhatsApp socket for ${instanceName} (DB auth)...`);
+            // ── CRITICAL FIX: use fetchLatestWaWebVersion() not fetchLatestBaileysVersion()
+            // fetchLatestBaileysVersion() returns the version bundled in the npm package,
+            // which can be outdated and cause WhatsApp to reject the connection with 405.
+            // fetchLatestWaWebVersion() fetches the real current version from WA's servers.
+            let version;
+            try {
+                const verResult = await fetchLatestWaWebVersion();
+                version = verResult.version;
+                console.log(`📋 WA Web version: ${version.join('.')}`);
+            } catch (verErr) {
+                // Fallback: use a known-good recent version
+                version = [2, 3000, 1023064867];
+                console.warn(`⚠️  Could not fetch latest WA version (${verErr.message}), using fallback ${version.join('.')}`);
+            }
+
+            console.log(`🔧 Creating WhatsApp socket for ${instanceName}…`);
 
             const sock = makeWASocket({
                 version,
-                auth: state,
-                printQRInTerminal: false,
-                logger: pino({ level: 'silent' }),
-                browser: ['NOREN Fashion', 'Chrome', '10.0'],
-                markOnlineOnConnect: true,
-                syncFullHistory: false,
-                defaultQueryTimeoutMs: undefined,
-                connectTimeoutMs: 60000,
-                keepAliveIntervalMs: 25000,
-                emitOwnEvents: false,
-                fireInitQueries: true,
+                auth:  state,
+                // Use macOS/Chrome fingerprint — most accepted by WA servers
+                browser: Browsers.macOS('Chrome'),
+                printQRInTerminal:          false,
+                logger:                     pino({ level: 'silent' }),
+                markOnlineOnConnect:        true,
+                syncFullHistory:            false,
+                defaultQueryTimeoutMs:      undefined,
+                connectTimeoutMs:           60_000,
+                keepAliveIntervalMs:        25_000,
+                emitOwnEvents:              false,
+                fireInitQueries:            true,
                 generateHighQualityLinkPreview: false,
-                shouldSyncHistoryMessage: () => false,
-                getMessage: async () => ({ conversation: 'Message not available' }),
-                retryRequestDelayMs: 250,
-                maxMsgRetryCount: 3,
-                appStateMacVerification: { patch: false, snapshot: false }
+                shouldSyncHistoryMessage:   () => false,
+                getMessage:                 async () => ({ conversation: 'Message not available' }),
+                retryRequestDelayMs:        250,
+                maxMsgRetryCount:           3,
+                appStateMacVerification:    { patch: false, snapshot: false }
             });
 
-            // Keep in memory
+            // Register in memory BEFORE attaching event listeners
             this.instances.set(instanceName, {
-                socket: sock,
-                state: 'connecting',
-                qr: null,
+                socket:      sock,
+                state:       'connecting',
+                qr:          null,
                 phoneNumber: null,
                 connectedAt: null,
-                lastError: null
+                lastError:   null
             });
 
             console.log(`✅ WhatsApp socket created for ${instanceName}`);
 
-            sock.ev.on('connection.update', update => this.handleConnectionUpdate(instanceName, update));
+            sock.ev.on('connection.update', update =>
+                this.handleConnectionUpdate(instanceName, update));
             sock.ev.on('creds.update', saveCreds);
             sock.ev.on('messages.upsert', ({ messages, type }) =>
                 this.handleIncomingMessages(instanceName, messages, type));
@@ -196,8 +197,9 @@ class WhatsAppService {
                 this.handleMessageStatusUpdates(instanceName, updates));
 
             return { success: true, message: 'Instance created', instanceName };
+
         } catch (err) {
-            console.error('Error creating WhatsApp instance:', err);
+            console.error(`❌ Error creating instance ${instanceName}:`, err.message);
             await pool.query(
                 `UPDATE wa_instances
                  SET status = 'error', updated_at = CURRENT_TIMESTAMP
@@ -215,24 +217,25 @@ class WhatsAppService {
     async handleConnectionUpdate(instanceName, update) {
         try {
             const { connection, lastDisconnect, qr } = update;
-            const instance = this.instances.get(instanceName);
 
-            if (!instance) {
-                console.error(`❌ Instance ${instanceName} not found in memory`);
+            // ── Guard: ignore events fired after the instance was removed
+            if (!this.instances.has(instanceName)) {
+                console.log(`ℹ️  Event for removed instance ${instanceName} — ignoring`);
                 return;
             }
+            const instance = this.instances.get(instanceName);
 
             console.log(`📡 Connection update for ${instanceName}:`, {
                 connection,
-                hasQR:   !!qr,
+                hasQR:    !!qr,
                 hasError: !!lastDisconnect?.error
             });
 
-            // ── QR Code ──────────────────────────────────────────────────
+            // ── QR Code ──────────────────────────────────────────────────────
             if (qr) {
                 console.log(`📱 QR Code generated for ${instanceName}`);
                 try {
-                    const QRCode   = require('qrcode');
+                    const QRCode    = require('qrcode');
                     const qrDataUrl = await QRCode.toDataURL(qr);
 
                     instance.qr        = qrDataUrl;
@@ -241,56 +244,53 @@ class WhatsAppService {
 
                     await pool.query(
                         `UPDATE wa_instances
-                         SET qr_code          = $1,
-                             qr_generated_at  = CURRENT_TIMESTAMP,
-                             status           = 'connecting',
-                             updated_at       = CURRENT_TIMESTAMP
-                         WHERE instance_name  = $2`,
+                         SET qr_code         = $1,
+                             qr_generated_at = CURRENT_TIMESTAMP,
+                             status          = 'connecting',
+                             updated_at      = CURRENT_TIMESTAMP
+                         WHERE instance_name = $2`,
                         [qrDataUrl, instanceName]
                     );
                     console.log(`✅ QR code saved to DB for ${instanceName}`);
                 } catch (qrErr) {
-                    console.error(`❌ QR generation error for ${instanceName}:`, qrErr.message);
-                    instance.lastError = `QR generation failed: ${qrErr.message}`;
+                    console.error(`❌ QR error for ${instanceName}:`, qrErr.message);
+                    instance.lastError = `QR failed: ${qrErr.message}`;
                 }
             }
 
-            // ── Connected ─────────────────────────────────────────────────
+            // ── Connected ─────────────────────────────────────────────────────
             if (connection === 'open') {
                 console.log(`✅✅✅ WhatsApp CONNECTED: ${instanceName} ✅✅✅`);
-
-                // Reset reconnect counter on success
                 this.reconnectAttempts.delete(instanceName);
 
-                instance.state      = 'connected';
+                instance.state       = 'connected';
                 instance.connectedAt = new Date();
-                instance.qr         = null;
-                instance.lastError  = null;
+                instance.qr          = null;
+                instance.lastError   = null;
 
-                const phoneNumber = instance.socket.user?.id?.split(':')[0] || null;
+                const phoneNumber    = instance.socket.user?.id?.split(':')[0] || null;
                 instance.phoneNumber = phoneNumber;
 
-                console.log(`📞 Phone: ${phoneNumber}`);
+                console.log(`📞 Phone number: ${phoneNumber}`);
 
                 await pool.query(
                     `UPDATE wa_instances
-                     SET status               = 'connected',
-                         phone_number         = $1,
-                         connected_at         = CURRENT_TIMESTAMP,
-                         qr_code              = NULL,
-                         session_restored_at  = CURRENT_TIMESTAMP,
-                         updated_at           = CURRENT_TIMESTAMP
-                     WHERE instance_name      = $2`,
+                     SET status              = 'connected',
+                         phone_number        = $1,
+                         connected_at        = CURRENT_TIMESTAMP,
+                         qr_code             = NULL,
+                         session_restored_at = CURRENT_TIMESTAMP,
+                         updated_at          = CURRENT_TIMESTAMP
+                     WHERE instance_name     = $2`,
                     [phoneNumber, instanceName]
                 );
                 console.log(`💾 DB updated — ${instanceName} CONNECTED`);
             }
 
-            // ── Disconnected ──────────────────────────────────────────────
+            // ── Disconnected ──────────────────────────────────────────────────
             if (connection === 'close') {
-                const statusCode     = lastDisconnect?.error?.output?.statusCode;
-                const errorMessage   = lastDisconnect?.error?.message || 'Unknown error';
-                // loggedOut (401) is the only code where shouldReconnect is false in Baileys itself
+                const statusCode    = lastDisconnect?.error?.output?.statusCode;
+                const errorMessage  = lastDisconnect?.error?.message || 'Unknown error';
                 const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
 
                 console.log(`❌ WhatsApp disconnected: ${instanceName}`, {
@@ -299,20 +299,19 @@ class WhatsAppService {
 
                 instance.lastError = `Disconnected: ${errorMessage} (code: ${statusCode ?? 'N/A'})`;
 
-                // Hard-reject codes — session is invalid; wipe and require new QR
-                // 405 specifically = "Connection Failure" (server rejected session)
-                const HARD_REJECT_CODES = [401, 403, 405, 428, 440];
+                // Hard-reject — session invalid, needs fresh QR
+                // 405 = WA server rejected the connection (outdated version or IP issue)
+                const HARD_REJECT = [401, 403, 405, 428, 440];
+                // Transient — safe to retry
+                const TRANSIENT   = [500, 503, 515];
 
-                // Soft/transient codes — safe to retry
-                const TRANSIENT_CODES = [500, 503, 515];
-
-                if (HARD_REJECT_CODES.includes(statusCode) || !shouldReconnect) {
+                if (HARD_REJECT.includes(statusCode) || !shouldReconnect) {
                     await this._clearSessionFully(instanceName, statusCode);
-
-                } else if (TRANSIENT_CODES.includes(statusCode) || shouldReconnect) {
+                } else if (TRANSIENT.includes(statusCode) || shouldReconnect) {
                     await this._scheduleReconnect(instanceName, statusCode);
                 }
             }
+
         } catch (err) {
             console.error(`❌ CRITICAL in handleConnectionUpdate(${instanceName}):`, err);
             const inst = this.instances.get(instanceName);
@@ -320,57 +319,69 @@ class WhatsAppService {
         }
     }
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // Session management helpers
+    // ─────────────────────────────────────────────────────────────────────────
+
     /**
-     * Wipe the session completely from memory AND database.
-     * Does NOT auto-restart — the admin must call createInstance() or use
-     * the Reset button to get a new QR.  This prevents reconnect loops on
-     * hard-rejected sessions.
+     * Fully wipe a session on hard-reject.
+     * Closes the socket cleanly before removing from memory so no further
+     * events fire on the deleted instance entry.
+     * Does NOT auto-restart — admin must click "Generate QR".
      */
     async _clearSessionFully(instanceName, statusCode) {
-        console.log(`🚪 ${instanceName} session hard-rejected (code ${statusCode}) — wiping session`);
+        console.log(`🚪 ${instanceName} hard-rejected (code ${statusCode}) — wiping session`);
 
-        // 1. Remove from memory
+        // End the socket to stop further event callbacks
+        const inst = this.instances.get(instanceName);
+        if (inst?.socket) {
+            try { inst.socket.end(undefined); } catch (_) {}
+        }
+
         this.instances.delete(instanceName);
         this.reconnectAttempts.delete(instanceName);
 
-        // 2. Wipe session_data, phone, QR from DB — keep the row so the UI shows 'disconnected'
         await pool.query(
             `UPDATE wa_instances
-             SET status              = 'disconnected',
-                 session_data        = NULL,
-                 phone_number        = NULL,
-                 qr_code             = NULL,
-                 disconnected_at     = CURRENT_TIMESTAMP,
-                 updated_at          = CURRENT_TIMESTAMP
-             WHERE instance_name     = $1`,
+             SET status          = 'disconnected',
+                 session_data    = NULL,
+                 phone_number    = NULL,
+                 qr_code         = NULL,
+                 disconnected_at = CURRENT_TIMESTAMP,
+                 updated_at      = CURRENT_TIMESTAMP
+             WHERE instance_name = $1`,
             [instanceName]
         );
 
-        console.log(`🧹 Session fully wiped for ${instanceName} — go to admin panel and click "Generate QR" to reconnect`);
+        console.log(`🧹 Session wiped for ${instanceName} — click "Generate QR" in admin panel to reconnect`);
     }
 
     /**
-     * Schedule a reconnect with exponential backoff.
-     * Gives up after maxReconnectAttempts, then calls _clearSessionFully.
+     * Schedule a reconnect with exponential backoff for transient errors.
+     * After maxReconnectAttempts, falls back to _clearSessionFully.
      */
     async _scheduleReconnect(instanceName, statusCode) {
         const attempts = (this.reconnectAttempts.get(instanceName) || 0) + 1;
         this.reconnectAttempts.set(instanceName, attempts);
 
         if (attempts > this.maxReconnectAttempts) {
-            console.error(`❌ ${instanceName}: max reconnect attempts (${this.maxReconnectAttempts}) reached — giving up`);
+            console.error(`❌ ${instanceName}: max retries reached (${this.maxReconnectAttempts}) — clearing session`);
             await this._clearSessionFully(instanceName, statusCode);
             return;
         }
 
-        // 3s, 6s, 12s, 24s, 48s
-        const backoffMs = 3000 * Math.pow(2, attempts - 1);
+        // End the stale socket before creating a new one
+        const inst = this.instances.get(instanceName);
+        if (inst?.socket) {
+            try { inst.socket.end(undefined); } catch (_) {}
+        }
+        this.instances.delete(instanceName);
+
+        const backoffMs = 3000 * Math.pow(2, attempts - 1);  // 3s, 6s, 12s, 24s, 48s
         console.log(
             `🔄 Transient error (${statusCode}) — reconnecting ${instanceName} ` +
             `in ${backoffMs / 1000}s (attempt ${attempts}/${this.maxReconnectAttempts})`
         );
-
-        this.instances.delete(instanceName);
 
         await pool.query(
             `UPDATE wa_instances
@@ -380,7 +391,7 @@ class WhatsAppService {
         );
 
         setTimeout(() => {
-            console.log(`🔄 Reconnecting ${instanceName}...`);
+            console.log(`🔄 Reconnecting ${instanceName}…`);
             this.createInstance(instanceName).catch(err =>
                 console.error(`❌ Reconnection failed for ${instanceName}:`, err.message)
             );
@@ -388,54 +399,52 @@ class WhatsAppService {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Manual reset (called from controller)
+    // Manual reset — called by admin "Generate QR" button
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Hard-reset an instance:
-     *   1. Logout + remove from memory
-     *   2. Wipe session_data, phone, QR from DB
-     *   3. Wait 2 s for WA servers to register the logout
-     *   4. Start a new createInstance() so a fresh QR appears
-     *
-     * This is what the admin "Reset / Generate New QR" button calls.
+     * Hard-reset:
+     *  1. Logout + end socket
+     *  2. Wipe session_data, phone, QR from DB
+     *  3. Wait 3 s for WA servers to register the logout
+     *  4. Create a new instance → QR appears within seconds
      */
     async resetInstance(instanceName) {
-        console.log(`🔁 Manual reset requested for ${instanceName}`);
+        console.log(`🔁 Manual reset: ${instanceName}`);
 
-        // Graceful logout — tell WA server this session is gone
         const instance = this.instances.get(instanceName);
-        if (instance) {
-            try { await instance.socket.logout(); } catch (_) { /* ignore — socket may already be dead */ }
-            this.instances.delete(instanceName);
+        if (instance?.socket) {
+            try { await instance.socket.logout(); } catch (_) {}
+            try { instance.socket.end(undefined); } catch (_) {}
         }
+        this.instances.delete(instanceName);
         this.reconnectAttempts.delete(instanceName);
 
-        // Wipe entire session from DB
         await pool.query(
             `UPDATE wa_instances
-             SET status              = 'disconnected',
-                 session_data        = NULL,
-                 phone_number        = NULL,
-                 qr_code             = NULL,
-                 disconnected_at     = CURRENT_TIMESTAMP,
-                 updated_at          = CURRENT_TIMESTAMP
-             WHERE instance_name     = $1`,
+             SET status          = 'disconnected',
+                 session_data    = NULL,
+                 phone_number    = NULL,
+                 qr_code         = NULL,
+                 disconnected_at = CURRENT_TIMESTAMP,
+                 updated_at      = CURRENT_TIMESTAMP
+             WHERE instance_name = $1`,
             [instanceName]
         );
 
-        console.log(`🧹 ${instanceName} wiped — starting fresh connection for new QR`);
+        console.log(`🧹 ${instanceName} wiped — will start fresh in 3s`);
 
-        // Wait 2 s so WA servers register the logout before we reconnect
+        // 3 s delay so WA servers register the logout before the new socket connects
         setTimeout(() => {
+            console.log(`🆕 Starting fresh instance for ${instanceName}…`);
             this.createInstance(instanceName).catch(err =>
                 console.error(`❌ Post-reset createInstance failed for ${instanceName}:`, err.message)
             );
-        }, 2000);
+        }, 3000);
 
         return {
             success: true,
-            message: 'Instance reset. A new QR code is being generated — refresh status in a few seconds.'
+            message: 'Instance reset. QR code will appear in the admin panel within 10 seconds — click "Refresh Status".'
         };
     }
 
@@ -457,8 +466,8 @@ class WhatsAppService {
             for (const msg of messages) {
                 if (!msg.message || msg.key.fromMe) continue;
 
-                const senderPhone  = msg.key.remoteJid?.split('@')[0];
-                const messageType  = Object.keys(msg.message)[0];
+                const senderPhone   = msg.key.remoteJid?.split('@')[0];
+                const messageType   = Object.keys(msg.message)[0];
                 let   messageContent = '';
 
                 if (messageType === 'conversation') {
@@ -490,23 +499,21 @@ class WhatsAppService {
     async handleMessageStatusUpdates(instanceName, updates) {
         try {
             for (const update of updates) {
-                const messageId   = update.key.id;
-                const status      = update.update.status;
-                let   updateField = '';
+                const msgId  = update.key.id;
+                const status = update.update.status;
+                let   field  = '';
+                if (status === 3) field = 'delivered_at';
+                if (status === 4) field = 'read_at';
+                if (!field) continue;
 
-                if (status === 3) updateField = 'delivered_at';
-                if (status === 4) updateField = 'read_at';
-
-                if (updateField) {
-                    await pool.query(
-                        `UPDATE wa_message_logs
-                         SET status       = $1,
-                             ${updateField} = CURRENT_TIMESTAMP,
-                             updated_at   = CURRENT_TIMESTAMP
-                         WHERE whatsapp_message_id = $2`,
-                        [status === 3 ? 'delivered' : 'read', messageId]
-                    );
-                }
+                await pool.query(
+                    `UPDATE wa_message_logs
+                     SET status    = $1,
+                         ${field}  = CURRENT_TIMESTAMP,
+                         updated_at = CURRENT_TIMESTAMP
+                     WHERE whatsapp_message_id = $2`,
+                    [status === 3 ? 'delivered' : 'read', msgId]
+                );
             }
         } catch (err) {
             console.error('Error handling message status updates:', err);
@@ -523,10 +530,9 @@ class WhatsAppService {
             throw new Error('WhatsApp instance not connected');
         }
 
-        const formattedPhone = this.formatPhoneNumber(recipientPhone);
-        const jid = `${formattedPhone}@s.whatsapp.net`;
-
-        const sent = await instance.socket.sendMessage(jid, { text: message, ...options });
+        const phone = this.formatPhoneNumber(recipientPhone);
+        const jid   = `${phone}@s.whatsapp.net`;
+        const sent  = await instance.socket.sendMessage(jid, { text: message, ...options });
         this.messagesSentThisMinute++;
 
         return {
@@ -541,7 +547,6 @@ class WhatsAppService {
             'SELECT * FROM wa_message_templates WHERE template_name = $1 AND is_active = true',
             [templateName]
         );
-
         if (tmpl.rows.length === 0) throw new Error(`Template '${templateName}' not found`);
 
         const t = tmpl.rows[0];
@@ -553,21 +558,17 @@ class WhatsAppService {
         const item = {
             instanceName,
             recipientPhone,
-            message: body,
-            templateId:  t.id,
+            message:    body,
+            templateId: t.id,
             messageType: t.template_type,
-            metadata:    variables,
-            priority:    t.category === 'transactional' ? 1 : 5
+            metadata:   variables,
+            priority:   t.category === 'transactional' ? 1 : 5
         };
 
         this.messageQueue.push(item);
         this.messageQueue.sort((a, b) => a.priority - b.priority);
 
-        return {
-            success:       true,
-            message:       'Message queued',
-            queuePosition: this.messageQueue.length
-        };
+        return { success: true, message: 'Message queued', queuePosition: this.messageQueue.length };
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -578,11 +579,9 @@ class WhatsAppService {
         if (this.isProcessingQueue || this.messageQueue.length === 0) return;
         if (this.messagesSentThisMinute >= this.rateLimitPerMinute) return;
 
-        // Skip silently — no connected instance available yet.
-        // Items stay in the queue and will be processed once a connection opens.
-        const hasConnectedInstance = [...this.instances.values()]
-            .some(inst => inst.state === 'connected');
-        if (!hasConnectedInstance) return;
+        // Skip entirely and silently if no instance is currently connected
+        const hasConnected = [...this.instances.values()].some(i => i.state === 'connected');
+        if (!hasConnected) return;
 
         this.isProcessingQueue = true;
         try {
@@ -594,11 +593,10 @@ class WhatsAppService {
             const batch = this.messageQueue.splice(0, batchSize);
 
             for (const item of batch) {
-                // Check the specific instance is connected before each send
+                // Per-item connectivity check
                 const inst = this.instances.get(item.instanceName);
                 if (!inst || inst.state !== 'connected') {
-                    // Put it back — will retry on next tick when connected
-                    this.messageQueue.unshift(item);
+                    this.messageQueue.unshift(item);  // back to front, retry next tick
                     continue;
                 }
 
@@ -628,10 +626,10 @@ class WhatsAppService {
 
                     await pool.query(
                         `UPDATE wa_message_logs
-                         SET status               = 'sent',
-                             whatsapp_message_id  = $1,
-                             sent_at              = CURRENT_TIMESTAMP,
-                             updated_at           = CURRENT_TIMESTAMP
+                         SET status              = 'sent',
+                             whatsapp_message_id = $1,
+                             sent_at             = CURRENT_TIMESTAMP,
+                             updated_at          = CURRENT_TIMESTAMP
                          WHERE id = $2`,
                         [result.messageId, logId]
                     );
@@ -640,16 +638,14 @@ class WhatsAppService {
                     await delay(1000);
 
                 } catch (err) {
-                    const retryCount = (item.retryCount || 0) + 1;
-                    item.retryCount  = retryCount;
+                    const retryCount  = (item.retryCount || 0) + 1;
+                    item.retryCount   = retryCount;
 
                     if (retryCount <= 3) {
-                        // Re-queue for retry — don't log as error yet
-                        console.warn(`⚠️ Queue item failed (attempt ${retryCount}/3), will retry: ${err.message}`);
+                        console.warn(`⚠️ Queue retry ${retryCount}/3 for ${item.recipientPhone}: ${err.message}`);
                         this.messageQueue.push(item);
                     } else {
-                        // Exhausted retries — mark failed in DB
-                        console.error(`❌ Queue item permanently failed after 3 retries (${item.recipientPhone}): ${err.message}`);
+                        console.error(`❌ Permanently failed after 3 retries (${item.recipientPhone}): ${err.message}`);
                         await pool.query(
                             `UPDATE wa_message_logs
                              SET status        = 'failed',
@@ -675,8 +671,8 @@ class WhatsAppService {
     // ─────────────────────────────────────────────────────────────────────────
 
     async getInstanceStatus(instanceName) {
-        const instance  = this.instances.get(instanceName);
-        const dbResult  = await pool.query(
+        const instance = this.instances.get(instanceName);
+        const dbResult = await pool.query(
             'SELECT * FROM wa_instances WHERE instance_name = $1',
             [instanceName]
         );
@@ -704,13 +700,13 @@ class WhatsAppService {
     async disconnectInstance(instanceName) {
         try {
             const instance = this.instances.get(instanceName);
-            if (instance) {
+            if (instance?.socket) {
                 try { await instance.socket.logout(); } catch (_) {}
-                this.instances.delete(instanceName);
+                try { instance.socket.end(undefined);  } catch (_) {}
             }
+            this.instances.delete(instanceName);
             this.reconnectAttempts.delete(instanceName);
 
-            // Wipe session so it doesn't auto-restore on next boot
             await pool.query(
                 `UPDATE wa_instances
                  SET status          = 'disconnected',
