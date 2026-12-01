@@ -179,6 +179,7 @@ app.use((req, res, next) => {
 const { sanitize } = require('./middleware/sanitize');
 app.use('/api/erp', sanitize);
 
+app.use('/api/diagnostic', require('./routes/diagnostic'));  // Diagnostic endpoints
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/products', require('./routes/products'));
 app.use('/api/cart', require('./routes/cart'));
