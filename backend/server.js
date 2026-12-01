@@ -1,15 +1,4 @@
 require('dotenv').config();
-
-// ── CRITICAL: Apply Baileys crypto fallback patch FIRST ─────────────────────
-// Must run before any module imports @whiskeysockets/baileys
-try {
-    require('./patches/apply-baileys-patches');
-} catch (err) {
-    console.error('❌ Failed to apply Baileys patches:', err.message);
-    console.error('WhatsApp functionality will NOT work without this patch!');
-    // Continue anyway - other parts of the app should still work
-}
-
 const express = require('express');
 const cors = require('cors');
 const http = require('http');

@@ -16,17 +16,13 @@
  * Key design decisions:
  *   - Version [2, 3000, 1046643169] is explicitly specified because
  *     the bundled version in Baileys is outdated and causes 405 errors.
- *   - Crypto fallback patch is applied to handle Rust bridge failures
- *     on Linux environments (Render).
+ *   - Using Baileys 6.7.7 (pure JavaScript, no Rust dependencies)
  *   - Socket is explicitly end()ed before removing from memory to stop
  *     stale event callbacks firing on a deleted instance.
  *   - Queue processor skips silently when no connected instance exists.
  *
  * @module services/whatsappService
  */
-
-// Apply crypto fallback patch BEFORE importing Baileys
-require('../patches/apply-baileys-patches');
 
 const makeWASocket       = require('@whiskeysockets/baileys').default;
 const {
