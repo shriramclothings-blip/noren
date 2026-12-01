@@ -160,21 +160,15 @@ class WhatsAppService {
             
             const fileAuth = await useMultiFileAuthState(authDir);
 
-            // WhatsApp Web version - MUST be recent or WA servers reject with 405
-            // Baileys' bundled version [2, 3000, 1043857760] is outdated (causes 405)
-            // Use a recent December 2024 version that WhatsApp servers accept
-            const version = [2, 3000, 1046643169];
-            console.log(`📋 Using WA Web version: ${version.join('.')}`);
-
             console.log(`🔧 Creating WhatsApp socket for ${instanceName}…`);
 
             const sock = makeWASocket({
-                version,  // Override with recent version
                 auth: fileAuth.state,
-                browser: ['Chrome', 'Desktop', '120.0'],
                 printQRInTerminal: true,
-                logger: pino({ level: 'fatal' }),  // Suppress logs except fatal errors
-                // Use Baileys defaults for everything else
+                logger: pino({ level: 'silent' }),
+                browser: Browsers.ubuntu('Chrome'),
+                // Let Baileys use its default WA Web version - it's tested to work
+                markOnlineOnConnect: false,
             });
 
             // Register in memory BEFORE attaching event listeners
@@ -327,9 +321,13 @@ class WhatsAppService {
                 const statusCode    = lastDisconnect?.error?.output?.statusCode;
                 const errorMessage  = lastDisconnect?.error?.message || 'Unknown error';
                 const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-
+                
+                // Log full error details for debugging
                 console.log(`❌ WhatsApp disconnected: ${instanceName}`, {
-                    statusCode, errorMessage, shouldReconnect
+                    statusCode, 
+                    errorMessage, 
+                    shouldReconnect,
+                    errorStack: lastDisconnect?.error?.stack?.split('\n').slice(0, 3).join('\n')
                 });
 
                 instance.lastError = `Disconnected: ${errorMessage} (code: ${statusCode ?? 'N/A'})`;
