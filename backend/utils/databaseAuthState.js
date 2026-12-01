@@ -1,187 +1,226 @@
 /**
- * Database-backed Auth State for Baileys
- * Persists WhatsApp session data in PostgreSQL instead of filesystem
- * Works on ephemeral filesystems like Render, Heroku, etc.
+ * Database-backed Auth State for Baileys 7.x
+ *
+ * WHY THIS FILE EXISTS
+ * --------------------
+ * Render (and any container host) wipes /tmp on every redeploy, so the
+ * default useMultiFileAuthState (filesystem) loses the session on every
+ * deploy.  This module stores auth state in PostgreSQL (wa_instances.session_data
+ * JSONB column) so the session survives restarts.
+ *
+ * CRITICAL DESIGN NOTES for Baileys 7.x
+ * --------------------------------------
+ * 1. Baileys 7.x calls `await authState.keys.set(...)` everywhere in its
+ *    Signal protocol layer.  The `set()` method MUST be async and MUST
+ *    return a Promise, otherwise pairing completes on the client side but
+ *    the session keys are never persisted → connection drops immediately
+ *    after QR scan.
+ *
+ * 2. The underlying store must be wrapped with makeCacheableSignalKeyStore()
+ *    so Baileys gets the in-memory cache + mutex it expects for concurrent
+ *    key reads/writes during the pairing handshake.
+ *
+ * 3. PostgreSQL's pg driver returns JSONB columns as already-parsed JS objects
+ *    (not strings).  BufferJSON.replacer converts Buffers to
+ *    {type:'Buffer',data:'<base64>'} on write; BufferJSON.reviver restores
+ *    them on read.  We must JSON.stringify → JSON.parse with the reviver
+ *    even when the value arrives as an object (not a string).
  */
 
-const { initAuthCreds, BufferJSON, proto } = require('@whiskeysockets/baileys');
+const {
+    initAuthCreds,
+    BufferJSON,
+    proto,
+    makeCacheableSignalKeyStore
+} = require('@whiskeysockets/baileys');
+const pino   = require('pino');
 const { pool } = require('../config/db');
 
+const logger = pino({ level: 'silent' });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Serialization helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
 /**
- * Serialize data with Buffer support
+ * Serialize auth state for storage in PostgreSQL JSONB.
+ * Converts all Uint8Array / Buffer values to {type:'Buffer',data:'<b64>'}.
  */
-function serializeData(data) {
+function serialize(data) {
     return JSON.parse(JSON.stringify(data, BufferJSON.replacer));
 }
 
 /**
- * Deserialize data with Buffer support
+ * Deserialize auth state read from PostgreSQL JSONB.
+ * pg returns JSONB columns as already-parsed JS objects, so we cannot
+ * call JSON.parse directly — we re-stringify first to get a string we
+ * can parse with BufferJSON.reviver.
  */
-function deserializeData(data) {
-    if (typeof data === 'string') {
-        return JSON.parse(data, BufferJSON.reviver);
+function deserialize(data) {
+    if (!data) return null;
+    try {
+        const str = typeof data === 'string' ? data : JSON.stringify(data);
+        return JSON.parse(str, BufferJSON.reviver);
+    } catch (err) {
+        console.error('[databaseAuthState] deserialize error:', err.message);
+        return null;
     }
-    // If already object, convert to string then parse with reviver to handle Buffers
-    const jsonString = JSON.stringify(data);
-    return JSON.parse(jsonString, BufferJSON.reviver);
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Main export
+// ─────────────────────────────────────────────────────────────────────────────
+
 /**
- * Create database-backed auth state
- * @param {string} instanceName - WhatsApp instance name
+ * Create a database-backed auth state for a WhatsApp instance.
+ *
+ * @param {string} instanceName - matches wa_instances.instance_name
+ * @returns {{ state: { creds, keys }, saveCreds: () => Promise<void> }}
  */
 async function useDatabaseAuthState(instanceName) {
     console.log(`🔑 Loading auth state for: ${instanceName}`);
-    
-    let creds;
-    let keys = {};
 
+    let creds;
+    let rawKeys = {};   // flat map: '<type>-<id>' → value
+
+    // ── Load existing session from DB ────────────────────────────────────────
     try {
-        // Load existing session from database
         const result = await pool.query(
             'SELECT session_data FROM wa_instances WHERE instance_name = $1',
             [instanceName]
         );
 
         if (result.rows.length > 0 && result.rows[0].session_data) {
-            console.log(`📦 Found existing session data for ${instanceName}`);
-            
-            const sessionData = result.rows[0].session_data;
-            
-            try {
-                const deserialized = deserializeData(sessionData);
-                creds = deserialized.creds || initAuthCreds();
-                keys = deserialized.keys || {};
-                
-                const keyCount = Object.keys(keys).length;
-                console.log(`✅ Session loaded successfully for ${instanceName} (${keyCount} keys)`);
-                
-                // If session has 0 keys, it's corrupted - clear it
-                if (keyCount === 0 && deserialized.creds) {
-                    console.log(`⚠️  Session has 0 keys - likely corrupted, will generate fresh QR`);
-                    // Clear the corrupted session
-                    await pool.query(
-                        `UPDATE wa_instances 
-                         SET session_data = NULL, 
-                             status = 'disconnected',
-                             qr_code = NULL,
-                             phone_number = NULL,
-                             updated_at = CURRENT_TIMESTAMP 
-                         WHERE instance_name = $1`,
-                        [instanceName]
-                    );
-                    console.log(`🧹 Cleared corrupted session for ${instanceName}`);
-                    // Use fresh credentials
-                    creds = initAuthCreds();
-                    keys = {};
+            const deserialized = deserialize(result.rows[0].session_data);
+
+            if (deserialized && deserialized.creds) {
+                creds   = deserialized.creds;
+                rawKeys = deserialized.keys || {};
+
+                const keyCount = Object.keys(rawKeys).length;
+                console.log(`✅ Session loaded for ${instanceName} (${keyCount} keys)`);
+
+                // A creds-only save with 0 keys = corrupted / mid-pairing state.
+                // Wipe it so we start fresh and show a new QR.
+                if (keyCount === 0) {
+                    console.warn(`⚠️  Session for ${instanceName} has 0 keys — clearing and starting fresh`);
+                    await _clearSessionData(instanceName);
+                    creds   = initAuthCreds();
+                    rawKeys = {};
                 }
-            } catch (parseError) {
-                console.error(`❌ Error parsing session data:`, parseError.message);
-                console.log(`🆕 Creating fresh credentials for ${instanceName}`);
-                creds = initAuthCreds();
-                keys = {};
+            } else {
+                console.log(`🆕 No valid session data — fresh credentials for ${instanceName}`);
+                creds   = initAuthCreds();
+                rawKeys = {};
             }
         } else {
-            console.log(`🆕 No existing session, creating new credentials for ${instanceName}`);
-            creds = initAuthCreds();
-            keys = {};
+            console.log(`🆕 No existing session — fresh credentials for ${instanceName}`);
+            creds   = initAuthCreds();
+            rawKeys = {};
         }
-    } catch (error) {
-        console.error(`❌ Error loading session for ${instanceName}:`, error.message);
-        console.error('Stack:', error.stack);
-        creds = initAuthCreds();
-        keys = {};
+    } catch (err) {
+        console.error(`❌ Error loading session for ${instanceName}:`, err.message);
+        creds   = initAuthCreds();
+        rawKeys = {};
     }
 
-    /**
-     * Save credentials to database
-     */
+    // ── saveCreds — write credentials to DB ─────────────────────────────────
     const saveCreds = async () => {
         try {
-            const sessionData = {
-                creds,
-                keys
-            };
-
-            // Serialize with Buffer support
-            const serialized = serializeData(sessionData);
-            
+            const payload = serialize({ creds, keys: rawKeys });
             await pool.query(
-                `UPDATE wa_instances 
-                 SET session_data = $1, updated_at = CURRENT_TIMESTAMP 
+                `UPDATE wa_instances
+                 SET session_data = $1, updated_at = CURRENT_TIMESTAMP
                  WHERE instance_name = $2`,
-                [serialized, instanceName]
+                [payload, instanceName]
             );
-            
-            console.log(`💾 Session saved for ${instanceName} (${Object.keys(keys).length} keys)`);
-        } catch (error) {
-            console.error(`❌ Error saving session for ${instanceName}:`, error.message);
-            console.error('Stack:', error.stack);
+            console.log(`💾 Creds saved for ${instanceName} (${Object.keys(rawKeys).length} keys)`);
+        } catch (err) {
+            console.error(`❌ Error saving creds for ${instanceName}:`, err.message);
         }
     };
 
-    return {
-        state: {
-            creds,
-            keys: {
-                get: (type, ids) => {
-                    const data = {};
-                    try {
-                        for (const id of ids) {
-                            let value = keys[`${type}-${id}`];
-                            if (value) {
-                                if (type === 'app-state-sync-key') {
-                                    value = proto.Message.AppStateSyncKeyData.fromObject(value);
-                                }
-                                data[id] = value;
-                            }
-                        }
-                    } catch (error) {
-                        console.error(`❌ Error getting keys (${type}):`, error.message);
+    // ── Raw key store (async set() — required by Baileys 7.x) ───────────────
+    // Baileys calls `await keys.set(...)` throughout the Signal protocol layer.
+    // set() MUST return a Promise; synchronous set() silently breaks pairing.
+    const rawKeyStore = {
+        /**
+         * Get key values by type + id list.
+         * Returns a plain object { [id]: value }.
+         */
+        async get(type, ids) {
+            const data = {};
+            for (const id of ids) {
+                let value = rawKeys[`${type}-${id}`];
+                if (value !== undefined) {
+                    // app-state-sync-key values must be proto-decoded
+                    if (type === 'app-state-sync-key') {
+                        value = proto.Message.AppStateSyncKeyData.fromObject(value);
                     }
-                    return data;
-                },
-                set: (data) => {
-                    try {
-                        let updated = false;
-                        let keysAdded = 0;
-                        
-                        for (const category in data) {
-                            for (const id in data[category]) {
-                                const value = data[category][id];
-                                const key = `${category}-${id}`;
-                                if (value) {
-                                    keys[key] = value;
-                                    updated = true;
-                                    keysAdded++;
-                                } else {
-                                    delete keys[key];
-                                }
-                            }
+                    data[id] = value;
+                }
+            }
+            return data;
+        },
+
+        /**
+         * Set / delete key values.
+         * MUST be async — Baileys awaits this in the Signal layer.
+         * Persists to DB after each update so keys survive a crash mid-pairing.
+         */
+        async set(data) {
+            let changed = false;
+            for (const type in data) {
+                for (const id in data[type]) {
+                    const key   = `${type}-${id}`;
+                    const value = data[type][id];
+                    if (value != null) {
+                        rawKeys[key] = value;
+                        changed = true;
+                    } else {
+                        // null = delete
+                        if (key in rawKeys) {
+                            delete rawKeys[key];
+                            changed = true;
                         }
-                        
-                        if (updated) {
-                            const totalKeys = Object.keys(keys).length;
-                            console.log(`🔑 Keys updated: +${keysAdded} new, ${totalKeys} total`);
-                            
-                            // Only save if we have meaningful keys (not just empty state)
-                            if (totalKeys > 0) {
-                                // Save asynchronously (don't block)
-                                saveCreds().catch(err => {
-                                    console.error(`❌ Error in async saveCreds:`, err.message);
-                                });
-                            } else {
-                                console.log(`⏭️  Skipping save - no keys yet`);
-                            }
-                        }
-                    } catch (error) {
-                        console.error(`❌ Error setting keys:`, error.message);
                     }
                 }
             }
-        },
+
+            if (changed) {
+                // Persist synchronously within the await so callers wait for DB write
+                await saveCreds();
+            }
+        }
+    };
+
+    // ── Wrap with Baileys' cache + mutex layer ───────────────────────────────
+    // makeCacheableSignalKeyStore adds an in-memory LRU cache and a Mutex so
+    // concurrent Signal operations don't race each other.  Baileys expects
+    // the keys object it receives to have this wrapper.
+    const keys = makeCacheableSignalKeyStore(rawKeyStore, logger);
+
+    return {
+        state: { creds, keys },
         saveCreds
     };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Internal helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function _clearSessionData(instanceName) {
+    try {
+        await pool.query(
+            `UPDATE wa_instances
+             SET session_data = NULL, updated_at = CURRENT_TIMESTAMP
+             WHERE instance_name = $1`,
+            [instanceName]
+        );
+    } catch (err) {
+        console.error(`❌ Error clearing session for ${instanceName}:`, err.message);
+    }
 }
 
 module.exports = { useDatabaseAuthState };
