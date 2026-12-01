@@ -18,14 +18,8 @@ function getWhatsAppService() {
  */
 exports.createInstance = async (req, res) => {
     try {
-        const { instanceName } = req.body;
-        
-        if (!instanceName) {
-            return res.status(400).json({
-                success: false,
-                message: 'Instance name is required'
-            });
-        }
+        // Use 'default' if no instance name provided
+        const { instanceName = 'default' } = req.body;
         
         const whatsappService = getWhatsAppService();
         const result = await whatsappService.createInstance(instanceName);
