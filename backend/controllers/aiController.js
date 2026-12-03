@@ -13,7 +13,7 @@ async function callGroq(prompt, temperature = 0.7, maxTokens = 2048) {
   }
 
   const body = JSON.stringify({
-    model: 'llama-3.1-8b-instant', // Fast, reliable Groq model
+    model: 'llama3-8b-8192', // Fast, reliable Groq model
     messages: [{ role: 'user', content: prompt }],
     temperature,
     max_tokens: maxTokens,

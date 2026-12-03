@@ -679,25 +679,48 @@ class WhatsAppService {
                     // Remove any non-digit characters
                     senderPhone = senderPhone.replace(/\D/g, '');
                     
-                    // Handle different WhatsApp phone formats
-                    // Standard format: 919876543210 (country code + 10 digits = 12 digits)
-                    // WhatsApp prefixed: 111939876543210 (1119 prefix + 91 + 10 digits = 15 digits)
+                    console.log(`📱 Phone length: ${senderPhone.length} digits`);
                     
-                    if (senderPhone.length === 15 && senderPhone.startsWith('1119')) {
-                        // Remove WhatsApp prefix (1119) to get country code + number
-                        senderPhone = senderPhone.substring(4);  // 919876543210
-                        console.log(`📱 Removed WhatsApp prefix 1119: ${senderPhone}`);
-                    } else if (senderPhone.length > 12 && !senderPhone.startsWith('91')) {
-                        // Unknown format - try to extract 91 + 10 digits pattern
+                    // Handle different WhatsApp phone formats
+                    // Your format: 111939749412906 (15 digits)
+                    // Pattern: 11193 (prefix) + 9749412906 (actual number with country code)
+                    
+                    if (senderPhone.length === 15) {
+                        // Extract last 12 digits (91 + 10 digit number)
+                        // 111939749412906 → 9749412906 (last 10) → need to add 91
+                        const last10 = senderPhone.slice(-10);
+                        senderPhone = '91' + last10;
+                        console.log(`📱 Extracted 15-digit format: last 10 digits (${last10}) → ${senderPhone}`);
+                    } else if (senderPhone.length === 14) {
+                        // Extract last 12 digits
+                        senderPhone = senderPhone.slice(-12);
+                        console.log(`📱 Extracted 14-digit format: ${senderPhone}`);
+                    } else if (senderPhone.length === 13) {
+                        // Extract last 12 digits
+                        senderPhone = senderPhone.slice(-12);
+                        console.log(`📱 Extracted 13-digit format: ${senderPhone}`);
+                    } else if (senderPhone.length === 12) {
+                        // Already correct format
+                        console.log(`📱 Already 12 digits: ${senderPhone}`);
+                    } else if (senderPhone.length === 10) {
+                        // 10 digit number - add India code
+                        senderPhone = '91' + senderPhone;
+                        console.log(`📱 Added country code 91: ${senderPhone}`);
+                    } else {
+                        // Unknown length - try to extract 91 + 10 pattern
                         const match = senderPhone.match(/91(\d{10})/);
                         if (match) {
                             senderPhone = '91' + match[1];
-                            console.log(`📱 Extracted from pattern: ${senderPhone}`);
+                            console.log(`📱 Extracted 91+10 pattern: ${senderPhone}`);
                         } else {
-                            // Last resort - take last 12 digits
-                            senderPhone = senderPhone.slice(-12);
-                            console.log(`📱 Fallback last 12: ${senderPhone}`);
+                            // Try extracting last 10 and add 91
+                            if (senderPhone.length >= 10) {
+                                const last10 = senderPhone.slice(-10);
+                                senderPhone = '91' + last10;
+                                console.log(`📱 Fallback: last 10 (${last10}) → ${senderPhone}`);
+                            }
                         }
+                    }
                     } else if (senderPhone.length === 10) {
                         // 10 digit number - add India code
                         senderPhone = '91' + senderPhone;
@@ -1032,25 +1055,30 @@ class WhatsAppService {
         // Remove all non-digit characters
         let cleaned = phone.replace(/\D/g, '');
         
-        // Handle WhatsApp prefix (1119)
-        if (cleaned.length === 15 && cleaned.startsWith('1119')) {
-            cleaned = cleaned.substring(4);  // Remove 1119 prefix
-        }
+        console.log(`📱 formatPhoneNumber input: ${cleaned} (${cleaned.length} digits)`);
         
-        // Extract 91 + 10 digit pattern if present
-        if (cleaned.length > 12 && !cleaned.startsWith('91')) {
-            const match = cleaned.match(/91(\d{10})/);
-            if (match) {
-                cleaned = '91' + match[1];
-            } else {
-                // Fallback: take last 12 digits
-                cleaned = cleaned.slice(-12);
-            }
-        }
-        
-        // Add country code if only 10 digits
-        if (cleaned.length === 10) {
+        // Handle different lengths
+        if (cleaned.length === 15) {
+            // Extract last 10 digits and add 91
+            const last10 = cleaned.slice(-10);
+            cleaned = '91' + last10;
+            console.log(`📱 15-digit: extracted last 10 (${last10}) → ${cleaned}`);
+        } else if (cleaned.length === 14) {
+            cleaned = cleaned.slice(-12);
+            console.log(`📱 14-digit: extracted last 12 → ${cleaned}`);
+        } else if (cleaned.length === 13) {
+            cleaned = cleaned.slice(-12);
+            console.log(`📱 13-digit: extracted last 12 → ${cleaned}`);
+        } else if (cleaned.length === 12) {
+            console.log(`📱 12-digit: keeping as-is → ${cleaned}`);
+        } else if (cleaned.length === 10) {
             cleaned = '91' + cleaned;
+            console.log(`📱 10-digit: added 91 → ${cleaned}`);
+        } else if (cleaned.length >= 10) {
+            // Fallback: extract last 10 and add 91
+            const last10 = cleaned.slice(-10);
+            cleaned = '91' + last10;
+            console.log(`📱 ${cleaned.length}-digit: fallback last 10 (${last10}) → ${cleaned}`);
         }
         
         return cleaned;
