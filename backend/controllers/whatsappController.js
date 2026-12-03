@@ -615,6 +615,256 @@ exports.markMessageRead = async (req, res) => {
     }
 };
 
+/**
+ * Get conversations list (grouped by phone number)
+ * GET /api/whatsapp/conversations
+ */
+exports.getConversations = async (req, res) => {
+    try {
+        const { search, unreadOnly } = req.query;
+        
+        let query = `
+            WITH latest_messages AS (
+                SELECT DISTINCT ON (sender_phone)
+                    sender_phone,
+                    sender_name,
+                    message_content,
+                    received_at,
+                    is_read
+                FROM wa_incoming_messages
+                ORDER BY sender_phone, received_at DESC
+            ),
+            unread_counts AS (
+                SELECT sender_phone, COUNT(*) as unread_count
+                FROM wa_incoming_messages
+                WHERE is_read = false
+                GROUP BY sender_phone
+            ),
+            sent_counts AS (
+                SELECT recipient_phone, COUNT(*) as sent_count,
+                       MAX(sent_at) as last_sent_at
+                FROM wa_message_logs
+                WHERE status IN ('sent', 'delivered', 'read')
+                GROUP BY recipient_phone
+            )
+            SELECT 
+                lm.sender_phone,
+                lm.sender_name,
+                lm.message_content as last_message,
+                lm.received_at as last_message_time,
+                COALESCE(uc.unread_count, 0) as unread_count,
+                COALESCE(sc.sent_count, 0) as sent_count,
+                sc.last_sent_at,
+                CASE 
+                    WHEN lm.received_at > sc.last_sent_at OR sc.last_sent_at IS NULL 
+                    THEN 'incoming'
+                    ELSE 'outgoing'
+                END as last_message_type
+            FROM latest_messages lm
+            LEFT JOIN unread_counts uc ON lm.sender_phone = uc.sender_phone
+            LEFT JOIN sent_counts sc ON lm.sender_phone = sc.recipient_phone
+            WHERE 1=1
+        `;
+        
+        const params = [];
+        
+        if (search) {
+            params.push(`%${search}%`);
+            query += ` AND (lm.sender_phone LIKE $${params.length} OR lm.sender_name ILIKE $${params.length})`;
+        }
+        
+        if (unreadOnly === 'true') {
+            query += ` AND COALESCE(uc.unread_count, 0) > 0`;
+        }
+        
+        query += ` ORDER BY 
+            CASE 
+                WHEN lm.received_at > sc.last_sent_at OR sc.last_sent_at IS NULL 
+                THEN lm.received_at
+                ELSE sc.last_sent_at
+            END DESC`;
+        
+        const result = await pool.query(query, params);
+        
+        res.json({
+            success: true,
+            conversations: result.rows
+        });
+    } catch (error) {
+        console.error('Error getting conversations:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to get conversations',
+            error: error.message
+        });
+    }
+};
+
+/**
+ * Get conversation history with a specific phone number
+ * GET /api/whatsapp/conversations/:phone
+ */
+exports.getConversationHistory = async (req, res) => {
+    try {
+        const { phone } = req.params;
+        const { limit = 100, offset = 0 } = req.query;
+        
+        // Get incoming messages
+        const incomingQuery = `
+            SELECT 
+                id,
+                'incoming' as direction,
+                message_content as content,
+                message_type as type,
+                media_url,
+                received_at as timestamp,
+                is_read,
+                sender_name
+            FROM wa_incoming_messages
+            WHERE sender_phone = $1
+        `;
+        
+        // Get outgoing messages
+        const outgoingQuery = `
+            SELECT 
+                id,
+                'outgoing' as direction,
+                message_content as content,
+                message_type as type,
+                media_url,
+                sent_at as timestamp,
+                true as is_read,
+                recipient_name as sender_name,
+                status
+            FROM wa_message_logs
+            WHERE recipient_phone = $1
+            AND status IN ('sent', 'delivered', 'read', 'failed')
+        `;
+        
+        // Combine and sort
+        const combinedQuery = `
+            WITH all_messages AS (
+                ${incomingQuery}
+                UNION ALL
+                ${outgoingQuery}
+            )
+            SELECT * FROM all_messages
+            ORDER BY timestamp DESC
+            LIMIT $2 OFFSET $3
+        `;
+        
+        const result = await pool.query(combinedQuery, [phone, limit, offset]);
+        
+        // Mark all incoming messages as read
+        await pool.query(
+            'UPDATE wa_incoming_messages SET is_read = true WHERE sender_phone = $1 AND is_read = false',
+            [phone]
+        );
+        
+        res.json({
+            success: true,
+            messages: result.rows.reverse(), // Oldest first for chat display
+            phone
+        });
+    } catch (error) {
+        console.error('Error getting conversation history:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to get conversation history',
+            error: error.message
+        });
+    }
+};
+
+/**
+ * Reply to a conversation
+ * POST /api/whatsapp/conversations/:phone/reply
+ */
+exports.replyToConversation = async (req, res) => {
+    try {
+        const { phone } = req.params;
+        const { message, instanceName = 'default' } = req.body;
+        
+        if (!message || !phone) {
+            return res.status(400).json({
+                success: false,
+                message: 'Phone and message are required'
+            });
+        }
+        
+        const whatsappService = getWhatsAppService();
+        const result = await whatsappService.sendMessage(instanceName, phone, message);
+        
+        res.json({
+            success: true,
+            message: 'Reply sent successfully',
+            data: result
+        });
+    } catch (error) {
+        console.error('Error sending reply:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to send reply',
+            error: error.message
+        });
+    }
+};
+
+/**
+ * Mark all messages from a phone as read
+ * PUT /api/whatsapp/conversations/:phone/mark-read
+ */
+exports.markConversationRead = async (req, res) => {
+    try {
+        const { phone } = req.params;
+        
+        await pool.query(
+            'UPDATE wa_incoming_messages SET is_read = true WHERE sender_phone = $1',
+            [phone]
+        );
+        
+        res.json({
+            success: true,
+            message: 'Conversation marked as read'
+        });
+    } catch (error) {
+        console.error('Error marking conversation as read:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to mark conversation as read',
+            error: error.message
+        });
+    }
+};
+
+/**
+ * Get unread message count
+ * GET /api/whatsapp/conversations/unread/count
+ */
+exports.getUnreadCount = async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT COUNT(DISTINCT sender_phone) as conversation_count,
+                    COUNT(*) as message_count
+             FROM wa_incoming_messages
+             WHERE is_read = false`
+        );
+        
+        res.json({
+            success: true,
+            unreadConversations: parseInt(result.rows[0].conversation_count),
+            unreadMessages: parseInt(result.rows[0].message_count)
+        });
+    } catch (error) {
+        console.error('Error getting unread count:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to get unread count',
+            error: error.message
+        });
+    }
+};
+
 module.exports = exports;
 
 /**

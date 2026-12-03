@@ -45,6 +45,25 @@ router.get('/incoming', auth, requireRole('admin', 'super_admin'), whatsappContr
 router.put('/incoming/:id/read', auth, requireRole('admin', 'super_admin'), whatsappController.markMessageRead);
 
 // ═══════════════════════════════════════════════════════════════
+// Conversations & Live Chat Routes
+// ═══════════════════════════════════════════════════════════════
+
+// Get all conversations (grouped by phone)
+router.get('/conversations', auth, requireRole('admin', 'super_admin'), whatsappController.getConversations);
+
+// Get unread message count
+router.get('/conversations/unread/count', auth, requireRole('admin', 'super_admin'), whatsappController.getUnreadCount);
+
+// Get conversation history with specific phone
+router.get('/conversations/:phone', auth, requireRole('admin', 'super_admin'), whatsappController.getConversationHistory);
+
+// Reply to a conversation
+router.post('/conversations/:phone/reply', auth, requireRole('admin', 'super_admin'), whatsappController.replyToConversation);
+
+// Mark all messages from a phone as read
+router.put('/conversations/:phone/mark-read', auth, requireRole('admin', 'super_admin'), whatsappController.markConversationRead);
+
+// ═══════════════════════════════════════════════════════════════
 // Template Management Routes
 // ═══════════════════════════════════════════════════════════════
 

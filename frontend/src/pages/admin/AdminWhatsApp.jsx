@@ -1,22 +1,38 @@
 import { useState, useEffect } from 'react';
-import { MessageSquare, Phone, CheckCircle, XCircle, RefreshCw, Send, Users, BarChart3 } from 'lucide-react';
+import { MessageSquare, Phone, CheckCircle, XCircle, RefreshCw, Send, Users, BarChart3, MessageCircle } from 'lucide-react';
 import api from '../../utils/api';
 import toast from 'react-hot-toast';
+import AdminWhatsAppChat from './AdminWhatsAppChat';
 
 export default function AdminWhatsApp() {
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState(null);
   const [logs, setLogs] = useState([]);
   const [analytics, setAnalytics] = useState(null);
-  const [activeTab, setActiveTab] = useState('status'); // 'status', 'logs', 'analytics'
+  const [activeTab, setActiveTab] = useState('status'); // 'status', 'logs', 'analytics', 'chat'
   const [qrCode, setQrCode] = useState(null);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   useEffect(() => {
     fetchStatus();
     fetchLogs();
     fetchAnalytics();
+    fetchUnreadCount();
+    
+    // Poll for unread count every 15 seconds
+    const interval = setInterval(fetchUnreadCount, 15000);
+    return () => clearInterval(interval);
   }, []);
+
+  const fetchUnreadCount = async () => {
+    try {
+      const res = await api.get('/whatsapp/conversations/unread/count');
+      setUnreadCount(res.data.unreadConversations || 0);
+    } catch (err) {
+      console.error('Failed to fetch unread count:', err);
+    }
+  };
 
   const fetchStatus = async () => {
     try {
@@ -153,6 +169,35 @@ export default function AdminWhatsApp() {
         <button onClick={() => setActiveTab('status')} style={tabButtonStyle(activeTab === 'status')}>
           <Phone size={14} />
           Connection Status
+        </button>
+        <button 
+          onClick={() => setActiveTab('chat')} 
+          style={{
+            ...tabButtonStyle(activeTab === 'chat'),
+            position: 'relative'
+          }}
+        >
+          <MessageCircle size={14} />
+          Live Chat
+          {unreadCount > 0 && (
+            <span style={{
+              position: 'absolute',
+              top: -6,
+              right: -6,
+              background: '#ef4444',
+              color: '#fff',
+              borderRadius: '50%',
+              width: 20,
+              height: 20,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 10,
+              fontWeight: 700
+            }}>
+              {unreadCount}
+            </span>
+          )}
         </button>
         <button onClick={() => setActiveTab('logs')} style={tabButtonStyle(activeTab === 'logs')}>
           <Send size={14} />
@@ -345,6 +390,11 @@ export default function AdminWhatsApp() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Live Chat Tab */}
+      {activeTab === 'chat' && (
+        <AdminWhatsAppChat />
       )}
 
       {/* Logs Tab */}
