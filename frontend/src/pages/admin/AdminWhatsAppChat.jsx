@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { 
   MessageSquare, Send, Search, RefreshCw, Phone, Clock, 
-  CheckCheck, Check, Circle, User, ArrowLeft, Loader, XCircle
+  CheckCheck, Check, Circle, User, ArrowLeft, Loader, XCircle,
+  Plus, X, Bot
 } from 'lucide-react';
 import api from '../../utils/api';
 import toast from 'react-hot-toast';
@@ -17,6 +18,11 @@ export default function AdminWhatsAppChat() {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [unreadCount, setUnreadCount] = useState({ conversations: 0, messages: 0 });
   const [whatsappStatus, setWhatsappStatus] = useState(null);
+  const [showNewChat, setShowNewChat] = useState(false);
+  const [newChatPhone, setNewChatPhone] = useState('');
+  const [newChatName, setNewChatName] = useState('');
+  const [newChatMessage, setNewChatMessage] = useState('');
+  const [startingChat, setStartingChat] = useState(false);
   const messagesEndRef = useRef(null);
   const autoRefreshRef = useRef(null);
 
@@ -181,6 +187,43 @@ export default function AdminWhatsAppChat() {
       }
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleStartNewChat = async (e) => {
+    e.preventDefault();
+    if (!newChatPhone.trim() || !newChatMessage.trim()) return;
+    setStartingChat(true);
+    try {
+      // Clean phone — strip non-digits, ensure 91 prefix
+      let phone = newChatPhone.replace(/\D/g, '');
+      if (phone.length === 10) phone = '91' + phone;
+      
+      await api.post('/whatsapp/send', {
+        phone,
+        message: newChatMessage.trim(),
+        instanceName: 'default'
+      });
+
+      toast.success(`Message sent to +${phone}`);
+      setShowNewChat(false);
+      setNewChatPhone('');
+      setNewChatName('');
+      setNewChatMessage('');
+
+      // Open this conversation
+      setSelectedConversation({
+        sender_phone: phone,
+        sender_name: newChatName || phone,
+        unread_count: 0
+      });
+      await fetchConversationHistory(phone);
+      fetchConversations(true);
+    } catch (err) {
+      const msg = err.response?.data?.message || err.message;
+      toast.error('Failed to send: ' + msg);
+    } finally {
+      setStartingChat(false);
     }
   };
 
@@ -373,28 +416,51 @@ export default function AdminWhatsAppChat() {
         {/* Sidebar - Conversations List */}
         <div style={sidebarStyle}>
           <div style={{ padding: '16px', borderBottom: '1px solid #e6e0d8', background: '#fff' }}>
-            <div style={{ position: 'relative', marginBottom: 12 }}>
-              <Search size={16} style={{ 
-                position: 'absolute', 
-                left: 12, 
-                top: '50%', 
-                transform: 'translateY(-50%)',
-                color: '#9e9a94'
-              }} />
-              <input
-                type="text"
-                placeholder="Search conversations..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+              <div style={{ position: 'relative', flex: 1 }}>
+                <Search size={16} style={{ 
+                  position: 'absolute', 
+                  left: 12, 
+                  top: '50%', 
+                  transform: 'translateY(-50%)',
+                  color: '#9e9a94'
+                }} />
+                <input
+                  type="text"
+                  placeholder="Search conversations..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px 10px 40px',
+                    border: '1px solid #e6e0d8',
+                    fontSize: 13,
+                    outline: 'none',
+                    fontFamily: 'inherit',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+              <button
+                onClick={() => setShowNewChat(true)}
+                title="New conversation"
                 style={{
-                  width: '100%',
-                  padding: '10px 12px 10px 40px',
-                  border: '1px solid #e6e0d8',
-                  fontSize: 13,
-                  outline: 'none',
-                  fontFamily: 'inherit'
+                  padding: '10px 14px',
+                  background: '#25D366',
+                  color: '#fff',
+                  border: 'none',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  flexShrink: 0
                 }}
-              />
+              >
+                <Plus size={16} />
+                New
+              </button>
             </div>
             <label style={{ 
               display: 'flex', 
@@ -537,7 +603,7 @@ export default function AdminWhatsAppChat() {
                       <User size={18} />
                     }
                   </div>
-                  <div>
+                  <div style={{ flex: 1 }}>
                     <h2 style={{ fontSize: 16, fontWeight: 600, color: '#1a1a18', margin: 0 }}>
                       {selectedConversation.sender_name || 'Unknown Customer'}
                     </h2>
@@ -547,6 +613,15 @@ export default function AdminWhatsAppChat() {
                         {formatPhoneDisplay(selectedConversation.sender_phone)}
                       </p>
                     </div>
+                  </div>
+                  <div style={{
+                    display: 'flex', alignItems: 'center', gap: 6,
+                    padding: '6px 12px',
+                    background: '#f0fdf4', border: '1px solid #86efac', borderRadius: 20,
+                    fontSize: 11, fontWeight: 600, color: '#166534'
+                  }}>
+                    <Bot size={14} />
+                    AI Active
                   </div>
                 </div>
               </div>
@@ -700,6 +775,109 @@ export default function AdminWhatsAppChat() {
           )}
         </div>
       </div>
+
+      {/* New Conversation Modal */}
+      {showNewChat && (
+        <div style={{
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          zIndex: 1000
+        }}>
+          <div style={{
+            background: '#fff', padding: 32, width: 420, maxWidth: '90vw',
+            border: '1px solid #e6e0d8', boxShadow: '0 20px 60px rgba(0,0,0,0.15)'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
+              <h2 style={{ fontSize: 18, fontWeight: 600, color: '#1a1a18', margin: 0 }}>
+                New Conversation
+              </h2>
+              <button onClick={() => setShowNewChat(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
+                <X size={20} style={{ color: '#9e9a94' }} />
+              </button>
+            </div>
+
+            <form onSubmit={handleStartNewChat}>
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#5a5750', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                  Phone Number *
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. 9876543210 or 919876543210"
+                  value={newChatPhone}
+                  onChange={(e) => setNewChatPhone(e.target.value)}
+                  required
+                  style={{
+                    width: '100%', padding: '10px 12px', border: '1px solid #e6e0d8',
+                    fontSize: 14, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box'
+                  }}
+                />
+                <p style={{ fontSize: 11, color: '#9e9a94', marginTop: 4 }}>
+                  Enter 10-digit Indian number. Country code (91) added automatically.
+                </p>
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#5a5750', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                  Name (optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Customer name"
+                  value={newChatName}
+                  onChange={(e) => setNewChatName(e.target.value)}
+                  style={{
+                    width: '100%', padding: '10px 12px', border: '1px solid #e6e0d8',
+                    fontSize: 14, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              <div style={{ marginBottom: 24 }}>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#5a5750', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                  Message *
+                </label>
+                <textarea
+                  placeholder="Type your first message..."
+                  value={newChatMessage}
+                  onChange={(e) => setNewChatMessage(e.target.value)}
+                  required
+                  rows={4}
+                  style={{
+                    width: '100%', padding: '10px 12px', border: '1px solid #e6e0d8',
+                    fontSize: 14, fontFamily: 'inherit', outline: 'none', resize: 'vertical', boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: 12 }}>
+                <button
+                  type="button"
+                  onClick={() => setShowNewChat(false)}
+                  style={{
+                    flex: 1, padding: '12px', background: '#fff', border: '1px solid #e6e0d8',
+                    cursor: 'pointer', fontSize: 13, fontWeight: 600, fontFamily: 'inherit'
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={startingChat || !newChatPhone.trim() || !newChatMessage.trim()}
+                  style={{
+                    flex: 1, padding: '12px', background: startingChat ? '#9e9a94' : '#25D366',
+                    color: '#fff', border: 'none', cursor: startingChat ? 'not-allowed' : 'pointer',
+                    fontSize: 13, fontWeight: 600, fontFamily: 'inherit',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8
+                  }}
+                >
+                  {startingChat ? <><Loader size={14} className="spin" /> Sending...</> : <><Send size={14} /> Send Message</>}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

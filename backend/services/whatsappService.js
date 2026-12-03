@@ -199,11 +199,38 @@ class WhatsAppService {
 
             console.log(`🔧 Creating WhatsApp socket for ${instanceName}…`);
 
+            // Custom logger: intercept Bad MAC errors from Baileys internals
+            // These never fire as socket 'error' events — they're logged by Baileys directly
+            let badMacDetected = false;
+            const baileysLogger = pino({ level: 'silent' });
+            // Monkey-patch error method to catch Bad MAC
+            const origError = baileysLogger.error?.bind(baileysLogger);
+            baileysLogger.error = (...args) => {
+                const msg = JSON.stringify(args);
+                if (!badMacDetected && (msg.includes('Bad MAC') || msg.includes('Failed to decrypt'))) {
+                    badMacDetected = true;
+                    console.error(`🔴 [${instanceName}] Bad MAC detected via logger — scheduling session wipe`);
+                    setTimeout(async () => {
+                        try {
+                            await pool.query(
+                                `UPDATE wa_instances SET session_data = NULL, status = 'disconnected', phone_number = NULL, updated_at = CURRENT_TIMESTAMP WHERE instance_name = $1`,
+                                [instanceName]
+                            );
+                            const inst = this.instances.get(instanceName);
+                            if (inst?.socket) { try { inst.socket.end(undefined); } catch (_) {} }
+                            this.instances.delete(instanceName);
+                            console.error(`🔴 [${instanceName}] Corrupt session wiped — QR scan required`);
+                        } catch (e) { console.error('Bad MAC wipe failed:', e.message); }
+                    }, 5000);
+                }
+                if (origError) origError(...args);
+            };
+
             const sock = makeWASocket({
                 version,
                 auth: fileAuth.state,
                 browser: Browsers.ubuntu('Chrome'),
-                logger: pino({ level: 'silent' }),
+                logger: baileysLogger,
                 markOnlineOnConnect: false,
                 syncFullHistory: false,
                 // Add connection stability settings
