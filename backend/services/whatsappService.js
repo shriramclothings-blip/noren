@@ -234,6 +234,13 @@ class WhatsAppService {
             sock.ev.on('error', err => {
                 console.error(`💥 [${instanceName}] Socket error:`, err.message);
                 
+                // Handle Bad MAC errors (session corruption)
+                if (err.message?.includes('Bad MAC') || err.message?.includes('Failed to decrypt')) {
+                    console.error(`⚠️  Session corruption detected - Bad MAC error`);
+                    console.log(`🔄 Session needs to be reset. Use Reset Connection button.`);
+                    return; // Don't crash, just log
+                }
+                
                 // Don't crash on 515 errors during pairing - they're often transient
                 if (err.message?.includes('Stream Errored') || err.message?.includes('515')) {
                     console.warn(`⚠️  Suppressing 515 error during initialization - will retry`);
@@ -262,10 +269,22 @@ class WhatsAppService {
                 await inst.fileAuth.saveCreds();
                 console.log(`✅ [${instanceName}] creds.update saved to filesystem`);
             });
-            sock.ev.on('messages.upsert', ({ messages, type }) =>
-                this.handleIncomingMessages(instanceName, messages, type));
-            sock.ev.on('messages.update', updates =>
-                this.handleMessageStatusUpdates(instanceName, updates));
+            sock.ev.on('messages.upsert', async ({ messages, type }) => {
+                try {
+                    await this.handleIncomingMessages(instanceName, messages, type);
+                } catch (msgError) {
+                    console.error(`❌ Error handling message:`, msgError.message);
+                    // Don't crash - continue processing other messages
+                }
+            });
+            sock.ev.on('messages.update', async (updates) => {
+                try {
+                    await this.handleMessageStatusUpdates(instanceName, updates);
+                } catch (updateError) {
+                    console.error(`❌ Error handling message update:`, updateError.message);
+                    // Don't crash - continue processing
+                }
+            });
 
             return { success: true, message: 'Instance created', instanceName };
 
