@@ -23,12 +23,20 @@ export default function AdminWhatsApp() {
     fetchUnreadCount();
     fetchAIStatus();
     
+    // Poll status every 10 s so QR / connected state updates automatically
+    const statusInterval = setInterval(() => {
+      fetchStatus();
+    }, 10000);
+
     // Poll for unread count every 15 seconds
     const interval = setInterval(() => {
       fetchUnreadCount();
       fetchAIStatus();
     }, 15000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(statusInterval);
+      clearInterval(interval);
+    };
   }, []);
 
   const fetchAIStatus = async () => {
@@ -65,7 +73,16 @@ export default function AdminWhatsApp() {
   const fetchStatus = async () => {
     try {
       const res = await api.get('/whatsapp/instances/default/status');
-      setStatus(res.data);
+      // Backend returns { success, instance: { status, phoneNumber, qrCode, ... } }
+      // Flatten the nested instance object so the rest of the component can use status.status, status.phoneNumber, etc.
+      const data = res.data?.instance || res.data;
+      setStatus(data);
+      // If a fresh QR code is available, surface it immediately
+      if (data?.qrCode && data?.status !== 'connected') {
+        setQrCode(data.qrCode);
+      } else if (data?.status === 'connected') {
+        setQrCode(null);
+      }
     } catch (err) {
       console.error('Failed to fetch WhatsApp status:', err);
     } finally {
@@ -95,33 +112,39 @@ export default function AdminWhatsApp() {
   const handleConnect = async () => {
     setIsConnecting(true);
     try {
-      const res = await api.post('/whatsapp/instances/create', {
+      // createInstance triggers the Baileys socket — QR appears a few seconds later via polling
+      await api.post('/whatsapp/instances/create', {
         instanceId: 'default',
         name: 'NOREN Main Instance'
       });
-      
-      if (res.data.qrCode) {
-        setQrCode(res.data.qrCode);
-        toast.success('Scan QR code with WhatsApp');
-        
-        // Poll for connection status
-        const pollInterval = setInterval(async () => {
+
+      toast.success('Connecting… QR code will appear shortly');
+
+      // Poll getInstanceStatus every 3 seconds for QR / connected state
+      const pollInterval = setInterval(async () => {
+        try {
           const statusRes = await api.get('/whatsapp/instances/default/status');
-          if (statusRes.data.status === 'connected') {
+          const data = statusRes.data?.instance || statusRes.data;
+
+          if (data?.status === 'connected') {
             clearInterval(pollInterval);
             setQrCode(null);
-            setStatus(statusRes.data);
+            setStatus(data);
             toast.success('WhatsApp connected successfully!');
             setIsConnecting(false);
+          } else if (data?.qrCode) {
+            setQrCode(data.qrCode);
+            setStatus(data);
           }
-        }, 3000);
+        } catch (_) {}
+      }, 3000);
 
-        // Stop polling after 2 minutes
-        setTimeout(() => {
-          clearInterval(pollInterval);
-          setIsConnecting(false);
-        }, 120000);
-      }
+      // Stop polling after 2 minutes
+      setTimeout(() => {
+        clearInterval(pollInterval);
+        setIsConnecting(false);
+      }, 120000);
+
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to connect WhatsApp');
       setIsConnecting(false);
