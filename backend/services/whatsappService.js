@@ -709,96 +709,46 @@ class WhatsAppService {
             for (const msg of messages) {
                 if (!msg.message || msg.key.fromMe) continue;
 
-                // Skip group messages
-                if (msg.key.remoteJid.endsWith('@g.us')) continue;
-                
-                // Skip broadcast/status messages
-                if (msg.key.remoteJid === 'status@broadcast') continue;
+                const remoteJid = msg.key.remoteJid || '';
 
-                // CRITICAL: For linked device messages (@lid), extract ACTUAL sender
-                // remoteJid might be your own number for linked devices!
-                let senderPhone = msg.key.remoteJid?.split('@')[0];
-                
+                // Skip group messages
+                if (remoteJid.endsWith('@g.us')) continue;
+
+                // Skip broadcast/status messages
+                if (remoteJid === 'status@broadcast') continue;
+
+                // Skip @lid (linked device) JIDs — these are receipts to your own device, not customer messages
+                if (remoteJid.endsWith('@lid')) {
+                    console.log(`⏭️  SKIPPING @lid receipt: ${remoteJid}`);
+                    continue;
+                }
+
                 console.log(`📱 ========== INCOMING MESSAGE DEBUG ==========`);
-                console.log(`📱 remoteJid: ${msg.key.remoteJid}`);
+                console.log(`📱 remoteJid: ${remoteJid}`);
                 console.log(`📱 participant: ${msg.key.participant || 'N/A'}`);
                 console.log(`📱 fromMe: ${msg.key.fromMe}`);
                 console.log(`📱 pushName: ${msg.pushName || 'Unknown'}`);
-                
-                // If this is a linked device message, participant has the REAL sender
-                if (msg.key.participant) {
-                    console.log(`⚠️  LINKED DEVICE MESSAGE - Using participant instead of remoteJid`);
-                    senderPhone = msg.key.participant.split('@')[0];
-                    console.log(`📱 Real sender from participant: ${senderPhone}`);
-                }
-                
-                // ── CRITICAL: Get our own number so we never reply to ourselves ──
+
+                // ── CRITICAL: Get our own number ──────────────────────────────
                 const instance = this.instances.get(instanceName);
-                const myRawId  = instance?.socket?.user?.id || '';          // e.g. "919328376558:76@s.whatsapp.net"
-                const myPhone  = myRawId.split(':')[0].split('@')[0];       // e.g. "919328376558"
-
-                console.log(`📱 Extracted senderPhone: ${senderPhone}`);
+                const myRawId  = instance?.socket?.user?.id || '';   // "919328376558:76@s.whatsapp.net"
+                const myPhone  = myRawId.split(':')[0].split('@')[0]; // "919328376558"
                 console.log(`📱 My business phone: ${myPhone}`);
-                
-                // Clean and format phone number
-                if (senderPhone) {
-                    // Remove any non-digit characters
-                    senderPhone = senderPhone.replace(/\D/g, '');
-                    
-                    console.log(`📱 Phone length: ${senderPhone.length} digits`);
-                    
-                    // Handle different WhatsApp phone formats
-                    // Your format: 111939749412906 (15 digits)
-                    // Pattern: 11193 (prefix) + 9749412906 (actual number with country code)
-                    
-                    if (senderPhone.length === 15) {
-                        // Extract last 12 digits (91 + 10 digit number)
-                        // 111939749412906 → 9749412906 (last 10) → need to add 91
-                        const last10 = senderPhone.slice(-10);
-                        senderPhone = '91' + last10;
-                        console.log(`📱 Extracted 15-digit format: last 10 digits (${last10}) → ${senderPhone}`);
-                    } else if (senderPhone.length === 14) {
-                        // Extract last 12 digits
-                        senderPhone = senderPhone.slice(-12);
-                        console.log(`📱 Extracted 14-digit format: ${senderPhone}`);
-                    } else if (senderPhone.length === 13) {
-                        // Extract last 12 digits
-                        senderPhone = senderPhone.slice(-12);
-                        console.log(`📱 Extracted 13-digit format: ${senderPhone}`);
-                    } else if (senderPhone.length === 12) {
-                        // Already correct format
-                        console.log(`📱 Already 12 digits: ${senderPhone}`);
-                    } else if (senderPhone.length === 10) {
-                        // 10 digit number - add India code
-                        senderPhone = '91' + senderPhone;
-                        console.log(`📱 Added country code 91: ${senderPhone}`);
-                    } else {
-                        // Unknown length - try to extract 91 + 10 pattern
-                        const match = senderPhone.match(/91(\d{10})/);
-                        if (match) {
-                            senderPhone = '91' + match[1];
-                            console.log(`📱 Extracted 91+10 pattern: ${senderPhone}`);
-                        } else {
-                            // Try extracting last 10 and add 91
-                            if (senderPhone.length >= 10) {
-                                const last10 = senderPhone.slice(-10);
-                                senderPhone = '91' + last10;
-                                console.log(`📱 Fallback: last 10 (${last10}) → ${senderPhone}`);
-                            }
-                        }
-                    }
-                    
-                    console.log(`📱 Final formatted phone: +${senderPhone}`);
-                }
 
-                // ── CRITICAL GUARD: Never reply to our own number ──────────
-                if (myPhone && senderPhone === myPhone) {
-                    console.log(`⏭️  SKIPPING: message remoteJid is our own number (${senderPhone}) — not a customer`);
-                    continue;
-                }
-                // Also skip if last-10 of senderPhone matches last-10 of myPhone
+                // Extract phone from remoteJid.
+                // remoteJid format: "919749412906@s.whatsapp.net"  → phone = "919749412906"
+                // Strip everything before @ first, then remove any :deviceSuffix.
+                let rawPhone = remoteJid.split('@')[0].split(':')[0];
+
+                // Normalise to 12-digit Indian format (91 + 10 digits)
+                let senderPhone = this._normalisePhone(rawPhone);
+
+                console.log(`📱 rawPhone from JID: ${rawPhone}`);
+                console.log(`📱 Normalised senderPhone: ${senderPhone}`);
+
+                // ── CRITICAL GUARD: Never process our own number ──────────
                 if (myPhone && senderPhone.slice(-10) === myPhone.slice(-10)) {
-                    console.log(`⏭️  SKIPPING: remoteJid matches own number by last 10 digits — not a customer`);
+                    console.log(`⏭️  SKIPPING: remoteJid resolves to our own number (${senderPhone}) — not a customer`);
                     continue;
                 }
 
@@ -1163,37 +1113,44 @@ class WhatsAppService {
     // Utilities
     // ─────────────────────────────────────────────────────────────────────────
 
-    formatPhoneNumber(phone) {
-        // Remove all non-digit characters
-        let cleaned = phone.replace(/\D/g, '');
-        
-        console.log(`📱 formatPhoneNumber input: ${cleaned} (${cleaned.length} digits)`);
-        
-        // Handle different lengths
-        if (cleaned.length === 15) {
-            // Extract last 10 digits and add 91
-            const last10 = cleaned.slice(-10);
-            cleaned = '91' + last10;
-            console.log(`📱 15-digit: extracted last 10 (${last10}) → ${cleaned}`);
-        } else if (cleaned.length === 14) {
-            cleaned = cleaned.slice(-12);
-            console.log(`📱 14-digit: extracted last 12 → ${cleaned}`);
-        } else if (cleaned.length === 13) {
-            cleaned = cleaned.slice(-12);
-            console.log(`📱 13-digit: extracted last 12 → ${cleaned}`);
-        } else if (cleaned.length === 12) {
-            console.log(`📱 12-digit: keeping as-is → ${cleaned}`);
-        } else if (cleaned.length === 10) {
-            cleaned = '91' + cleaned;
-            console.log(`📱 10-digit: added 91 → ${cleaned}`);
-        } else if (cleaned.length >= 10) {
-            // Fallback: extract last 10 and add 91
-            const last10 = cleaned.slice(-10);
-            cleaned = '91' + last10;
-            console.log(`📱 ${cleaned.length}-digit: fallback last 10 (${last10}) → ${cleaned}`);
+    /**
+     * Normalise any phone string to 12-digit Indian format (91 + 10 digits).
+     * Handles:
+     *   "919749412906"       (12 digits) → "919749412906"
+     *   "9749412906"         (10 digits) → "919749412906"
+     *   "111939749412906"    (15 digits) → "919749412906"
+     *   "919328376558:76"    (with device suffix) → strip suffix first → "919328376558"
+     */
+    _normalisePhone(raw) {
+        // Strip device suffix (e.g. ":76") before cleaning
+        const stripped = String(raw).split(':')[0];
+        let digits = stripped.replace(/\D/g, '');
+
+        if (digits.length === 10) {
+            return '91' + digits;
         }
-        
-        return cleaned;
+        if (digits.length === 12 && digits.startsWith('91')) {
+            return digits;
+        }
+        if (digits.length > 12) {
+            // e.g. 15-digit "111939749412906" — take last 10 and add 91
+            const last10 = digits.slice(-10);
+            return '91' + last10;
+        }
+        if (digits.length > 10) {
+            // 11-digit or 13-digit — take last 10 and add 91
+            const last10 = digits.slice(-10);
+            return '91' + last10;
+        }
+
+        // Shorter than 10 — return as-is (will likely fail the guard, which is intentional)
+        return digits;
+    }
+
+    formatPhoneNumber(phone) {
+        const result = this._normalisePhone(phone);
+        console.log(`📱 formatPhoneNumber: "${phone}" → "${result}"`);
+        return result;
     }
 }
 
