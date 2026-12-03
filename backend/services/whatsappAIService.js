@@ -254,7 +254,7 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
         }
 
         const body = JSON.stringify({
-            model: 'llama-3.1-70b-versatile', // Groq's available model
+            model: 'llama-3.1-8b-instant', // Fast, reliable Groq model
             messages: [
                 {
                     role: 'system',
@@ -326,7 +326,8 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
 
             const result = await pool.query(
                 `SELECT o.id, o.order_id as order_number, o.status, o.total, 
-                        o.tracking_number, o.payment_status, o.created_at
+                        o.payment_status, o.created_at,
+                        COALESCE(o.awb_number, o.courier_tracking_id, '') as tracking_number
                  FROM src_orders o
                  JOIN src_users u ON o.user_id = u.id
                  WHERE u.phone LIKE $1

@@ -671,9 +671,28 @@ class WhatsAppService {
                 // Format phone number properly
                 let senderPhone = msg.key.remoteJid?.split('@')[0];
                 
-                // If phone doesn't start with country code, add India code (91)
-                if (senderPhone && !senderPhone.startsWith('91') && senderPhone.length === 10) {
-                    senderPhone = '91' + senderPhone;
+                // Log raw phone for debugging
+                console.log(`📱 Raw phone from WhatsApp: ${senderPhone}`);
+                
+                // Clean and format phone number
+                if (senderPhone) {
+                    // Remove any non-digit characters
+                    senderPhone = senderPhone.replace(/\D/g, '');
+                    
+                    // Handle different WhatsApp phone formats
+                    // WhatsApp format: 919876543210 (country code + 10 digits)
+                    // If it's longer than 12 digits, it might have extra prefix
+                    if (senderPhone.length > 12) {
+                        // Extract last 12 digits (country code + number)
+                        senderPhone = senderPhone.slice(-12);
+                    }
+                    
+                    // If doesn't start with 91 and is 10 digits, add India code
+                    if (senderPhone.length === 10) {
+                        senderPhone = '91' + senderPhone;
+                    }
+                    
+                    console.log(`📱 Formatted phone: +${senderPhone}`);
                 }
                 
                 const messageType   = Object.keys(msg.message)[0];
