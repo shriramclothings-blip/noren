@@ -408,8 +408,9 @@ const listOrders = async (req, res) => {
 // 3.  ADVANCE FULFILLMENT STAGE  –  POST /api/fulfillment/orders/:orderId/stage
 // ══════════════════════════════════════════════════════════════════════════════
 const advanceStage = async (req, res) => {
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     const { orderId } = req.params;
     const {
       stage,
@@ -500,11 +501,11 @@ const advanceStage = async (req, res) => {
       order_id: oref,
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (client) await client.query('ROLLBACK');
     console.error('advanceStage error:', err);
     res.status(500).json({ message: 'Server error', detail: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 };
 
@@ -571,8 +572,9 @@ const listCOD = async (req, res) => {
 
 /** POST /api/fulfillment/cod/:orderId/collect  –  record COD cash receipt */
 const recordCODCollection = async (req, res) => {
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     const { orderId } = req.params;
     const {
       amount_collected,
@@ -648,18 +650,19 @@ const recordCODCollection = async (req, res) => {
       payment_status:   paymentStatus,
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (client) await client.query('ROLLBACK');
     console.error('recordCODCollection error:', err);
     res.status(500).json({ message: 'Server error', detail: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 };
 
 /** POST /api/fulfillment/cod/:orderId/confirm  –  admin confirms COD collection */
 const confirmCODCollection = async (req, res) => {
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     const { orderId } = req.params;
     const { notes } = req.body;
 
@@ -705,11 +708,11 @@ const confirmCODCollection = async (req, res) => {
 
     return res.json({ message: 'COD collection confirmed', order_id: cod.order_id });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (client) await client.query('ROLLBACK');
     console.error('confirmCODCollection error:', err);
     res.status(500).json({ message: 'Server error', detail: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 };
 
@@ -719,8 +722,9 @@ const confirmCODCollection = async (req, res) => {
 
 /** POST /api/fulfillment/orders/:orderId/payment-plan  –  create instalment plan */
 const createPaymentPlan = async (req, res) => {
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     const { orderId } = req.params;
     const { instalments } = req.body;
     // instalments: [{ instalment_no, amount_due, due_date, notes }]
@@ -777,11 +781,11 @@ const createPaymentPlan = async (req, res) => {
 
     return res.json({ message: 'Payment plan created', order_id: oref, instalments_count: instalments.length, total_planned: sum });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (client) await client.query('ROLLBACK');
     console.error('createPaymentPlan error:', err);
     res.status(500).json({ message: 'Server error', detail: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 };
 
@@ -825,8 +829,9 @@ const getPaymentPlan = async (req, res) => {
 
 /** PATCH /api/fulfillment/orders/:orderId/payment-plan/:instalmentNo  –  record instalment payment */
 const recordInstalmentPayment = async (req, res) => {
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     const { orderId, instalmentNo } = req.params;
     const { amount_paid, payment_ref, notes } = req.body;
 
@@ -890,11 +895,11 @@ const recordInstalmentPayment = async (req, res) => {
 
     return res.json({ message: 'Instalment payment recorded', new_status: newStatus, total_paid: newPaid });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (client) await client.query('ROLLBACK');
     console.error('recordInstalmentPayment error:', err);
     res.status(500).json({ message: 'Server error', detail: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 };
 
@@ -904,8 +909,9 @@ const recordInstalmentPayment = async (req, res) => {
 
 /** POST /api/fulfillment/orders/:orderId/mark-paid  –  mark order as paid manually */
 const markOrderPaid = async (req, res) => {
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     const { orderId } = req.params;
     const {
       payment_method = 'other',
@@ -964,18 +970,19 @@ const markOrderPaid = async (req, res) => {
       status,
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (client) await client.query('ROLLBACK');
     console.error('markOrderPaid error:', err);
     res.status(500).json({ message: 'Server error', detail: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 };
 
 /** PATCH /api/fulfillment/payments/:confirmationId/confirm  –  approve / reject payment evidence */
 const reviewPaymentConfirmation = async (req, res) => {
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     const { confirmationId } = req.params;
     const { action, notes } = req.body;  // action: 'approve' | 'reject'
 
@@ -1024,11 +1031,11 @@ const reviewPaymentConfirmation = async (req, res) => {
 
     return res.json({ message: `Payment ${newSt}`, confirmation_id: pc.id, new_status: newSt });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (client) await client.query('ROLLBACK');
     console.error('reviewPaymentConfirmation error:', err);
     res.status(500).json({ message: 'Server error', detail: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 };
 
@@ -1038,8 +1045,9 @@ const reviewPaymentConfirmation = async (req, res) => {
 
 /** POST /api/fulfillment/orders/:orderId/notes  –  add note to order */
 const addOrderNote = async (req, res) => {
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     const { orderId } = req.params;
     const { notes, event = 'NOTE', meta = {} } = req.body;
 
@@ -1061,11 +1069,11 @@ const addOrderNote = async (req, res) => {
 
     return res.json({ message: 'Note added', order_id: oref });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (client) await client.query('ROLLBACK');
     console.error('addOrderNote error:', err);
     res.status(500).json({ message: 'Server error', detail: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 };
 
@@ -1414,8 +1422,9 @@ const listOverdueInstalments = async (req, res) => {
 // 11.  BULK STAGE UPDATE  –  POST /api/fulfillment/bulk/stage
 // ══════════════════════════════════════════════════════════════════════════════
 const bulkAdvanceStage = async (req, res) => {
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     const { order_ids, stage, notes, courier, tracking_id } = req.body;
 
     if (!Array.isArray(order_ids) || !order_ids.length)
@@ -1471,11 +1480,11 @@ const bulkAdvanceStage = async (req, res) => {
       results,
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (client) await client.query('ROLLBACK');
     console.error('bulkAdvanceStage error:', err);
     res.status(500).json({ message: 'Server error', detail: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 };
 
