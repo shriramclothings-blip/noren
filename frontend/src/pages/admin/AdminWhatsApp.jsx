@@ -85,7 +85,8 @@ export default function AdminWhatsApp() {
   const fetchAnalytics = async () => {
     try {
       const res = await api.get('/whatsapp/analytics');
-      setAnalytics(res.data);
+      // Backend wraps in { success, analytics: {...} } — unwrap it
+      setAnalytics(res.data.analytics || res.data);
     } catch (err) {
       console.error('Failed to fetch analytics:', err);
     }
@@ -430,7 +431,7 @@ export default function AdminWhatsApp() {
             {aiStatus && (
               <div style={{ marginTop: 16, fontSize: 12, color: '#5a5750' }}>
                 <p style={{ margin: '4px 0' }}>
-                  <strong>AI Model:</strong> {aiStatus.hasGroqKey ? 'Groq Llama 3.3 70B ✅' : 'Fallback responses (Add GROQ_API_KEY) ⚠️'}
+                  <strong>AI Model:</strong> {aiStatus.hasGroqKey ? `${aiStatus.model || 'openai/gpt-oss-120b'} ✅` : 'Fallback responses (Add GROQ_API_KEY) ⚠️'}
                 </p>
                 <p style={{ margin: '4px 0' }}>
                   <strong>Response Delay:</strong> {aiStatus.responseDelay / 1000} seconds (natural timing)
@@ -440,6 +441,32 @@ export default function AdminWhatsApp() {
                 </p>
               </div>
             )}
+            <div style={{ marginTop: 16 }}>
+              <button
+                onClick={async () => {
+                  try {
+                    const res = await api.post('/whatsapp/ai/test', { message: 'Hello, what products do you have?' });
+                    toast.success('AI is working! Check console for response.');
+                    console.log('AI Test Response:', res.data);
+                  } catch (err) {
+                    toast.error('AI test failed: ' + (err.response?.data?.message || err.message));
+                  }
+                }}
+                style={{
+                  padding: '8px 16px',
+                  background: '#f5f0e8',
+                  border: '1px solid #c9a96e',
+                  color: '#c9a96e',
+                  cursor: 'pointer',
+                  fontSize: 11,
+                  fontWeight: 600,
+                  letterSpacing: '0.1em',
+                  textTransform: 'uppercase',
+                }}
+              >
+                🧪 Test AI Response
+              </button>
+            </div>
           </div>
 
           {/* Info Cards */}
@@ -554,7 +581,7 @@ export default function AdminWhatsApp() {
                   {logs.map((log, idx) => (
                     <tr key={idx} style={{ borderBottom: '1px solid #f0ece6' }}>
                       <td style={{ padding: '12px 8px', fontSize: 13, color: '#1a1a18' }}>
-                        {log.phone_number}
+                        {log.recipient_phone || log.phone_number || '-'}
                       </td>
                       <td style={{ padding: '12px 8px', fontSize: 13, color: '#5a5750' }}>
                         {log.message_type || 'text'}
@@ -598,7 +625,7 @@ export default function AdminWhatsApp() {
                 </h3>
               </div>
               <p style={{ fontSize: 28, fontWeight: 700, color: '#1a1a18', margin: 0 }}>
-                {analytics?.totalSent || 0}
+                {analytics?.totalSent ?? 0}
               </p>
             </div>
 
@@ -610,7 +637,7 @@ export default function AdminWhatsApp() {
                 </h3>
               </div>
               <p style={{ fontSize: 28, fontWeight: 700, color: '#22c55e', margin: 0 }}>
-                {analytics?.delivered || 0}
+                {analytics?.delivered ?? 0}
               </p>
             </div>
 
@@ -622,7 +649,7 @@ export default function AdminWhatsApp() {
                 </h3>
               </div>
               <p style={{ fontSize: 28, fontWeight: 700, color: '#ef4444', margin: 0 }}>
-                {analytics?.failed || 0}
+                {analytics?.failed ?? 0}
               </p>
             </div>
 
@@ -634,7 +661,19 @@ export default function AdminWhatsApp() {
                 </h3>
               </div>
               <p style={{ fontSize: 28, fontWeight: 700, color: '#1a1a18', margin: 0 }}>
-                {analytics?.uniqueNumbers || 0}
+                {analytics?.analytics?.uniqueNumbers ?? analytics?.uniqueNumbers ?? 0}
+              </p>
+            </div>
+
+            <div style={cardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+                <MessageSquare size={20} style={{ color: '#6366f1' }} />
+                <h3 style={{ fontSize: 14, fontWeight: 600, color: '#1a1a18', margin: 0 }}>
+                  Incoming
+                </h3>
+              </div>
+              <p style={{ fontSize: 28, fontWeight: 700, color: '#6366f1', margin: 0 }}>
+                {analytics?.analytics?.totalIncoming ?? analytics?.totalIncoming ?? 0}
               </p>
             </div>
           </div>

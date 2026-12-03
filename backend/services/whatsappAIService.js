@@ -576,11 +576,13 @@ Generate WhatsApp response (2-4 sentences, include image URLs for products):`;
      * Get chatbot status
      */
     getStatus() {
+        const hasKey = !!(process.env.GROQ_API_KEY && !process.env.GROQ_API_KEY.startsWith('REPLACE'));
         return {
             enabled: this.isEnabled,
             companyName: this.companyName,
             responseDelay: this.responseDelay,
-            hasGroqKey: !!(process.env.GROQ_API_KEY && !process.env.GROQ_API_KEY.startsWith('REPLACE'))
+            hasGroqKey: hasKey,
+            model: hasKey ? 'openai/gpt-oss-120b' : 'fallback'
         };
     }
 }

@@ -529,13 +529,36 @@ exports.getAnalytics = async (req, res) => {
             GROUP BY i.id, i.instance_name, i.status, i.phone_number
         `);
         
+        // Reshape statusStats array into named counts
+        const statusMap = {};
+        statusStats.rows.forEach(r => { statusMap[r.status] = parseInt(r.count); });
+
+        // Reshape typeStats array into byType object
+        const byType = {};
+        typeStats.rows.forEach(r => { byType[r.message_type] = parseInt(r.count); });
+
+        // Count unique recipient numbers
+        const uniqueResult = await pool.query(`SELECT COUNT(DISTINCT recipient_phone) as count FROM wa_message_logs`);
+        const uniqueIncomingResult = await pool.query(`SELECT COUNT(DISTINCT sender_phone) as count FROM wa_incoming_messages`);
+        const incomingTotal = await pool.query(`SELECT COUNT(*) as count FROM wa_incoming_messages`);
+
         res.json({
             success: true,
             analytics: {
-                statusStats: statusStats.rows,
-                typeStats: typeStats.rows,
+                // Named totals for dashboard cards
+                totalSent: (statusMap['sent'] || 0) + (statusMap['delivered'] || 0) + (statusMap['read'] || 0),
+                delivered: statusMap['delivered'] || 0,
+                failed: statusMap['failed'] || 0,
+                pending: statusMap['pending'] || 0,
+                uniqueNumbers: Math.max(parseInt(uniqueResult.rows[0].count), parseInt(uniqueIncomingResult.rows[0].count)),
+                totalIncoming: parseInt(incomingTotal.rows[0].count),
+                // Detailed breakdowns
+                byType,
                 dailyStats: dailyStats.rows,
-                instanceStats: instanceStats.rows
+                instanceStats: instanceStats.rows,
+                // Raw arrays kept for backward compat
+                statusStats: statusStats.rows,
+                typeStats: typeStats.rows
             }
         });
     } catch (error) {
