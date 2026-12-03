@@ -75,10 +75,6 @@ export default function AdminWhatsAppChat() {
     scrollToBottom();
   }, [messages]);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   const fetchWhatsAppStatus = async () => {
     try {
       const res = await api.get('/whatsapp/instances/default/status');
