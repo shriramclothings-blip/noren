@@ -231,7 +231,8 @@ class WhatsAppService {
                 qr:          null,
                 phoneNumber: null,
                 connectedAt: null,
-                lastError:   null
+                lastError:   null,
+                badMacCount: 0          // Track Bad MAC errors to auto-wipe corrupt sessions
             });
 
             console.log(`✅ WhatsApp socket created for ${instanceName}`);
@@ -263,14 +264,33 @@ class WhatsAppService {
                 }
             });
             
-            sock.ev.on('error', err => {
+            sock.ev.on('error', async err => {
                 console.error(`💥 [${instanceName}] Socket error:`, err.message);
                 
                 // Handle Bad MAC errors (session corruption)
                 if (err.message?.includes('Bad MAC') || err.message?.includes('Failed to decrypt')) {
-                    console.error(`⚠️  Session corruption detected - Bad MAC error`);
-                    console.log(`🔄 Session needs to be reset. Use Reset Connection button.`);
-                    return; // Don't crash, just log
+                    const inst = this.instances.get(instanceName);
+                    if (inst) {
+                        inst.badMacCount = (inst.badMacCount || 0) + 1;
+                        console.error(`⚠️  Bad MAC #${inst.badMacCount} — session key mismatch (restored session is corrupt)`);
+
+                        if (inst.badMacCount >= 3) {
+                            console.error(`🔴 Bad MAC threshold reached — auto-wiping corrupt session from DB`);
+                            console.error(`🔴 Server will show QR code on next restart/deploy`);
+                            await pool.query(
+                                `UPDATE wa_instances
+                                 SET session_data    = NULL,
+                                     status          = 'disconnected',
+                                     phone_number    = NULL,
+                                     updated_at      = CURRENT_TIMESTAMP
+                                 WHERE instance_name = $1`,
+                                [instanceName]
+                            ).catch(e => console.error('DB wipe failed:', e.message));
+                            inst.badMacCount = 0;
+                            inst.lastError = 'Session wiped due to Bad MAC — please scan QR to reconnect';
+                        }
+                    }
+                    return;
                 }
                 
                 // Don't crash on 515 errors during pairing - they're often transient
@@ -503,21 +523,52 @@ class WhatsAppService {
     
     async _saveSessionToDB(instanceName, authDir) {
         try {
+            if (!fs.existsSync(authDir)) {
+                console.warn(`⚠️  [${instanceName}] authDir does not exist, skipping backup`);
+                return;
+            }
+
             const files = fs.readdirSync(authDir);
             const sessionData = {};
-            
+            let skipped = 0;
+
             for (const file of files) {
-                const content = fs.readFileSync(path.join(authDir, file), 'utf8');
-                sessionData[file] = JSON.parse(content);
+                const filePath = path.join(authDir, file);
+                try {
+                    const raw = fs.readFileSync(filePath, 'utf8');
+                    if (!raw || raw.trim() === '') {
+                        // Empty file — skip, not safe to store
+                        skipped++;
+                        continue;
+                    }
+                    const parsed = JSON.parse(raw);
+                    sessionData[file] = parsed;
+                } catch (fileErr) {
+                    // Corrupt / partially-written file — skip this one, keep the rest
+                    console.warn(`⚠️  [${instanceName}] Skipping corrupt session file "${file}": ${fileErr.message}`);
+                    skipped++;
+                }
             }
-            
+
+            const saved = Object.keys(sessionData).length;
+            if (saved === 0) {
+                console.warn(`⚠️  [${instanceName}] No valid session files to back up (${skipped} skipped)`);
+                return;
+            }
+
+            // Only overwrite DB if we have at least creds.json — the minimum required file
+            if (!sessionData['creds.json']) {
+                console.warn(`⚠️  [${instanceName}] creds.json missing from backup set — skipping DB write to avoid overwriting good session`);
+                return;
+            }
+
             await pool.query(
                 `UPDATE wa_instances SET session_data = $1, updated_at = CURRENT_TIMESTAMP
                  WHERE instance_name = $2`,
-                [sessionData, instanceName]
+                [JSON.stringify(sessionData), instanceName]
             );
-            
-            console.log(`💾 [${instanceName}] Session backed up to database (${files.length} files)`);
+
+            console.log(`💾 [${instanceName}] Session backed up to database (${saved} files, ${skipped} skipped)`);
         } catch (err) {
             console.error(`❌ [${instanceName}] Failed to backup session:`, err.message);
         }
@@ -533,27 +584,56 @@ class WhatsAppService {
                 `SELECT session_data FROM wa_instances WHERE instance_name = $1`,
                 [instanceName]
             );
-            
+
             if (result.rows.length === 0 || !result.rows[0].session_data) {
                 console.log(`ℹ️  [${instanceName}] No session data in database`);
                 return false;
             }
-            
-            const sessionData = result.rows[0].session_data;
-            
+
+            // session_data may be stored as a string (from JSON.stringify) or already an object
+            let sessionData = result.rows[0].session_data;
+            if (typeof sessionData === 'string') {
+                try {
+                    sessionData = JSON.parse(sessionData);
+                } catch (parseErr) {
+                    console.error(`❌ [${instanceName}] DB session_data is not valid JSON — clearing corrupt entry`);
+                    await pool.query(
+                        `UPDATE wa_instances SET session_data = NULL WHERE instance_name = $1`,
+                        [instanceName]
+                    );
+                    return false;
+                }
+            }
+
+            // Validate the minimum required key exists
+            if (!sessionData['creds.json']) {
+                console.warn(`⚠️  [${instanceName}] DB session missing creds.json — clearing and starting fresh`);
+                await pool.query(
+                    `UPDATE wa_instances SET session_data = NULL WHERE instance_name = $1`,
+                    [instanceName]
+                );
+                return false;
+            }
+
             // Create auth directory if it doesn't exist
             if (!fs.existsSync(authDir)) {
                 fs.mkdirSync(authDir, { recursive: true });
             }
-            
+
             // Write each file from database to filesystem
+            let written = 0;
             for (const [filename, content] of Object.entries(sessionData)) {
-                const filePath = path.join(authDir, filename);
-                fs.writeFileSync(filePath, JSON.stringify(content, null, 2));
+                try {
+                    const filePath = path.join(authDir, filename);
+                    fs.writeFileSync(filePath, JSON.stringify(content, null, 2));
+                    written++;
+                } catch (writeErr) {
+                    console.warn(`⚠️  [${instanceName}] Could not write "${filename}": ${writeErr.message}`);
+                }
             }
-            
-            console.log(`✅ [${instanceName}] Session restored from database to filesystem (${Object.keys(sessionData).length} files)`);
-            return true;
+
+            console.log(`✅ [${instanceName}] Session restored from database (${written} files written)`);
+            return written > 0;
         } catch (err) {
             console.error(`❌ [${instanceName}] Failed to restore session from DB:`, err.message);
             return false;
