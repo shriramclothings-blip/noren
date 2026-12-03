@@ -13,7 +13,7 @@ async function callGroq(prompt, temperature = 0.7, maxTokens = 2048) {
   }
 
   const body = JSON.stringify({
-    model: 'llama3-8b-8192', // Fast, reliable Groq model
+    model: 'openai/gpt-oss-120b', // Groq's flagship model - same as main website chatbot
     messages: [{ role: 'user', content: prompt }],
     temperature,
     max_tokens: maxTokens,

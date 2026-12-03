@@ -254,7 +254,7 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
         }
 
         const body = JSON.stringify({
-            model: 'llama3-8b-8192', // Groq's available model
+            model: 'openai/gpt-oss-120b', // Groq's flagship model - same as main website chatbot
             messages: [
                 {
                     role: 'system',
