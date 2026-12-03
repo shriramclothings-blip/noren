@@ -96,6 +96,7 @@ async function autoMigrate() {
 
     // ── Ordered list of all migrations ────────────────────────────────────
     const MIGRATIONS = [
+      'fix_sequence_sync.sql',          // must run first — resets all PK sequences
       '007_create_email_portal_tables.sql',
       '009_create_pos_integration_tables.sql',
       'add_influencer_withdrawals.sql',

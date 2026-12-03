@@ -236,7 +236,7 @@ const placeOrder = async (req, res) => {
 
     // Notification
     await client.query(
-      `INSERT INTO src_notifications (user_id, message, type) VALUES ($1,$2,'order')`,
+      `INSERT INTO src_notifications (user_id, message, type) VALUES ($1,$2,'order') ON CONFLICT DO NOTHING`,
       [req.user.id, `Order #${orderId} placed successfully! Total: ₹${total}`]
     );
 
@@ -390,7 +390,7 @@ const paytmCallback = async (req, res) => {
         }
 
         // Notification
-        await client.query(`INSERT INTO src_notifications (user_id, message, type) VALUES ($1,$2,'order')`, [order.user_id, `Order #${order.order_id} placed successfully! Total: ₹${order.total}`]);
+        await client.query(`INSERT INTO src_notifications (user_id, message, type) VALUES ($1,$2,'order') ON CONFLICT DO NOTHING`, [order.user_id, `Order #${order.order_id} placed successfully! Total: ₹${order.total}`]);
 
         await client.query('COMMIT');
 
