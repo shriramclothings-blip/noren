@@ -711,20 +711,34 @@ class WhatsAppService {
 
                 // Skip group messages
                 if (msg.key.remoteJid.endsWith('@g.us')) continue;
+                
+                // Skip broadcast/status messages
+                if (msg.key.remoteJid === 'status@broadcast') continue;
 
-                // Format phone number properly
+                // CRITICAL: For linked device messages (@lid), extract ACTUAL sender
+                // remoteJid might be your own number for linked devices!
                 let senderPhone = msg.key.remoteJid?.split('@')[0];
+                
+                console.log(`📱 ========== INCOMING MESSAGE DEBUG ==========`);
+                console.log(`📱 remoteJid: ${msg.key.remoteJid}`);
+                console.log(`📱 participant: ${msg.key.participant || 'N/A'}`);
+                console.log(`📱 fromMe: ${msg.key.fromMe}`);
+                console.log(`📱 pushName: ${msg.pushName || 'Unknown'}`);
+                
+                // If this is a linked device message, participant has the REAL sender
+                if (msg.key.participant) {
+                    console.log(`⚠️  LINKED DEVICE MESSAGE - Using participant instead of remoteJid`);
+                    senderPhone = msg.key.participant.split('@')[0];
+                    console.log(`📱 Real sender from participant: ${senderPhone}`);
+                }
                 
                 // ── CRITICAL: Get our own number so we never reply to ourselves ──
                 const instance = this.instances.get(instanceName);
                 const myRawId  = instance?.socket?.user?.id || '';          // e.g. "919328376558:76@s.whatsapp.net"
                 const myPhone  = myRawId.split(':')[0].split('@')[0];       // e.g. "919328376558"
 
-                // Log raw phone for debugging
-                console.log(`📱 Raw remoteJid: ${msg.key.remoteJid}`);
-                console.log(`📱 Raw senderPhone: ${senderPhone}`);
-                console.log(`📱 My phone: ${myPhone}`);
-                console.log(`📱 fromMe: ${msg.key.fromMe}`);
+                console.log(`📱 Extracted senderPhone: ${senderPhone}`);
+                console.log(`📱 My business phone: ${myPhone}`);
                 
                 // Clean and format phone number
                 if (senderPhone) {
@@ -925,20 +939,34 @@ class WhatsAppService {
             throw new Error('WhatsApp instance not connected');
         }
 
+        console.log(`🔵 ===== sendMessage() called =====`);
+        console.log(`🔵 Input recipientPhone: "${recipientPhone}"`);
+
         const phone = this.formatPhoneNumber(recipientPhone);
+        console.log(`🔵 After formatPhoneNumber: "${phone}"`);
 
         // ── CRITICAL GUARD: Never send to our own number ──────────────────
         const myRawId = instance.socket?.user?.id || '';
         const myPhone = myRawId.split(':')[0].split('@')[0];
+        
+        console.log(`🔵 My WhatsApp number: "${myPhone}"`);
+        console.log(`🔵 Recipient last 10: "${phone.slice(-10)}"`);
+        console.log(`🔵 My last 10: "${myPhone.slice(-10)}"`);
+        console.log(`🔵 Match? ${phone.slice(-10) === myPhone.slice(-10)}`);
+        
         if (myPhone && phone.slice(-10) === myPhone.slice(-10)) {
             console.error(`🚫 BLOCKED: Refusing to send message to own number (${phone}). myPhone=${myPhone}`);
             throw new Error(`Cannot send message to own WhatsApp number (${phone}). Check the recipient phone.`);
         }
 
         const jid  = `${phone}@s.whatsapp.net`;
-        console.log(`📤 Sending to JID: ${jid} (myPhone: ${myPhone})`);
+        console.log(`🔵 Final JID to send: "${jid}"`);
+        console.log(`🔵 ===== SENDING TO CUSTOMER =====`);
+        
         const sent = await instance.socket.sendMessage(jid, { text: message, ...options });
         this.messagesSentThisMinute++;
+
+        console.log(`✅ Message sent successfully to ${jid}`);
 
         return {
             success:   true,
