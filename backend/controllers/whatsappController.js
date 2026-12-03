@@ -793,8 +793,50 @@ exports.replyToConversation = async (req, res) => {
             });
         }
         
+        // Check if WhatsApp is connected first
+        const instanceCheck = await pool.query(
+            'SELECT status, instance_name FROM wa_instances WHERE instance_name = $1 AND is_active = true',
+            [instanceName]
+        );
+        
+        if (instanceCheck.rows.length === 0) {
+            return res.status(503).json({
+                success: false,
+                message: 'WhatsApp instance not found. Please check Connection Status tab.',
+                needsConnection: true
+            });
+        }
+        
+        if (instanceCheck.rows[0].status !== 'connected') {
+            return res.status(503).json({
+                success: false,
+                message: `WhatsApp is ${instanceCheck.rows[0].status}. Please connect WhatsApp first from Connection Status tab.`,
+                needsConnection: true,
+                currentStatus: instanceCheck.rows[0].status
+            });
+        }
+        
+        // Send message via WhatsApp
         const whatsappService = getWhatsAppService();
         const result = await whatsappService.sendMessage(instanceName, phone, message);
+        
+        // Log the outgoing message in database
+        await pool.query(
+            `INSERT INTO wa_message_logs 
+             (instance_id, recipient_phone, message_content, message_type, status, 
+              whatsapp_message_id, sent_at, replied_by, metadata)
+             VALUES 
+             ((SELECT id FROM wa_instances WHERE instance_name = $1), 
+              $2, $3, 'manual_reply', 'sent', $4, CURRENT_TIMESTAMP, $5, $6)`,
+            [
+                instanceName,
+                phone,
+                message,
+                result.messageId,
+                req.user?.id || null,
+                JSON.stringify({ source: 'live_chat', timestamp: new Date().toISOString() })
+            ]
+        );
         
         res.json({
             success: true,
@@ -803,6 +845,17 @@ exports.replyToConversation = async (req, res) => {
         });
     } catch (error) {
         console.error('Error sending reply:', error);
+        
+        // Handle specific error messages
+        if (error.message.includes('not connected')) {
+            return res.status(503).json({
+                success: false,
+                message: 'WhatsApp is not connected. Please connect from Connection Status tab first.',
+                needsConnection: true,
+                error: error.message
+            });
+        }
+        
         res.status(500).json({
             success: false,
             message: 'Failed to send reply',

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { 
   MessageSquare, Send, Search, RefreshCw, Phone, Clock, 
-  CheckCheck, Check, Circle, User, ArrowLeft, Loader
+  CheckCheck, Check, Circle, User, ArrowLeft, Loader, XCircle
 } from 'lucide-react';
 import api from '../../utils/api';
 import toast from 'react-hot-toast';
@@ -16,17 +16,20 @@ export default function AdminWhatsAppChat() {
   const [searchQuery, setSearchQuery] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [unreadCount, setUnreadCount] = useState({ conversations: 0, messages: 0 });
+  const [whatsappStatus, setWhatsappStatus] = useState(null);
   const messagesEndRef = useRef(null);
   const autoRefreshRef = useRef(null);
 
   useEffect(() => {
     fetchConversations();
     fetchUnreadCount();
+    fetchWhatsAppStatus();
     
     // Auto-refresh every 10 seconds
     autoRefreshRef.current = setInterval(() => {
       fetchConversations(true); // Silent refresh
       fetchUnreadCount();
+      fetchWhatsAppStatus();
       if (selectedConversation) {
         fetchConversationHistory(selectedConversation.sender_phone, true);
       }
@@ -42,6 +45,19 @@ export default function AdminWhatsAppChat() {
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const fetchWhatsAppStatus = async () => {
+    try {
+      const res = await api.get('/whatsapp/instances/default/status');
+      setWhatsappStatus(res.data);
+    } catch (err) {
+      console.error('Failed to fetch WhatsApp status:', err);
+    }
+  };
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -129,7 +145,17 @@ export default function AdminWhatsAppChat() {
       }, 1000);
     } catch (err) {
       console.error('Failed to send message:', err);
-      toast.error(err.response?.data?.message || 'Failed to send message');
+      
+      // Show helpful error message
+      const errorData = err.response?.data;
+      if (errorData?.needsConnection) {
+        toast.error(
+          errorData.message || 'WhatsApp not connected. Please go to Connection Status tab and connect WhatsApp first.',
+          { duration: 6000 }
+        );
+      } else {
+        toast.error(errorData?.message || 'Failed to send message. Please try again.');
+      }
     } finally {
       setSending(false);
     }
@@ -250,6 +276,33 @@ export default function AdminWhatsAppChat() {
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            {/* WhatsApp Connection Status */}
+            {whatsappStatus && (
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '8px 16px',
+                background: whatsappStatus.status === 'connected' ? '#f0fdf4' : '#fef2f2',
+                border: `1px solid ${whatsappStatus.status === 'connected' ? '#86efac' : '#fecaca'}`,
+                borderRadius: 4
+              }}>
+                <div style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: whatsappStatus.status === 'connected' ? '#22c55e' : '#ef4444'
+                }} />
+                <span style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: whatsappStatus.status === 'connected' ? '#166534' : '#991b1b',
+                  textTransform: 'capitalize'
+                }}>
+                  WhatsApp {whatsappStatus.status === 'connected' ? 'Connected' : 'Disconnected'}
+                </span>
+              </div>
+            )}
             {unreadCount.conversations > 0 && (
               <div style={{ 
                 padding: '8px 16px', 
@@ -266,6 +319,7 @@ export default function AdminWhatsAppChat() {
               onClick={() => {
                 fetchConversations();
                 fetchUnreadCount();
+                fetchWhatsAppStatus();
                 if (selectedConversation) {
                   fetchConversationHistory(selectedConversation.sender_phone);
                 }
@@ -531,59 +585,80 @@ export default function AdminWhatsAppChat() {
                 gap: 12,
                 alignItems: 'flex-end'
               }}>
-                <textarea
-                  value={replyMessage}
-                  onChange={(e) => setReplyMessage(e.target.value)}
-                  placeholder="Type your message..."
-                  disabled={sending}
-                  rows={3}
-                  style={{
+                {whatsappStatus?.status !== 'connected' ? (
+                  <div style={{
                     flex: 1,
-                    padding: '12px',
-                    border: '1px solid #e6e0d8',
-                    fontSize: 14,
-                    fontFamily: 'inherit',
-                    resize: 'none',
-                    outline: 'none'
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      handleSendReply(e);
-                    }
-                  }}
-                />
-                <button
-                  type="submit"
-                  disabled={!replyMessage.trim() || sending}
-                  style={{
-                    padding: '12px 24px',
-                    background: sending ? '#9e9a94' : '#25D366',
-                    color: '#fff',
-                    border: 'none',
-                    cursor: sending ? 'not-allowed' : 'pointer',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    letterSpacing: '0.1em',
-                    textTransform: 'uppercase',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    opacity: !replyMessage.trim() ? 0.5 : 1
-                  }}
-                >
-                  {sending ? (
-                    <>
-                      <Loader size={16} className="spin" />
-                      Sending...
-                    </>
-                  ) : (
-                    <>
-                      <Send size={16} />
-                      Send
-                    </>
-                  )}
-                </button>
+                    padding: '16px',
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    borderRadius: 4,
+                    textAlign: 'center'
+                  }}>
+                    <XCircle size={24} style={{ color: '#ef4444', margin: '0 auto 8px' }} />
+                    <p style={{ fontSize: 14, color: '#991b1b', fontWeight: 600, margin: 0 }}>
+                      WhatsApp is not connected
+                    </p>
+                    <p style={{ fontSize: 12, color: '#991b1b', margin: '4px 0 0 0' }}>
+                      Go to Connection Status tab to connect WhatsApp before sending messages
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <textarea
+                      value={replyMessage}
+                      onChange={(e) => setReplyMessage(e.target.value)}
+                      placeholder="Type your message..."
+                      disabled={sending}
+                      rows={3}
+                      style={{
+                        flex: 1,
+                        padding: '12px',
+                        border: '1px solid #e6e0d8',
+                        fontSize: 14,
+                        fontFamily: 'inherit',
+                        resize: 'none',
+                        outline: 'none'
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          handleSendReply(e);
+                        }
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={!replyMessage.trim() || sending}
+                      style={{
+                        padding: '12px 24px',
+                        background: sending ? '#9e9a94' : '#25D366',
+                        color: '#fff',
+                        border: 'none',
+                        cursor: sending ? 'not-allowed' : 'pointer',
+                        fontSize: 11,
+                        fontWeight: 600,
+                        letterSpacing: '0.1em',
+                        textTransform: 'uppercase',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        opacity: !replyMessage.trim() ? 0.5 : 1
+                      }}
+                    >
+                      {sending ? (
+                        <>
+                          <Loader size={16} className="spin" />
+                          Sending...
+                        </>
+                      ) : (
+                        <>
+                          <Send size={16} />
+                          Send
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
               </form>
             </>
           ) : (
