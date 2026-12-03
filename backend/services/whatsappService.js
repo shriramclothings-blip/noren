@@ -66,12 +66,44 @@ class WhatsAppService {
         try {
             setInterval(() => { this.messagesSentThisMinute = 0; }, 60000);
             setInterval(() => this.processQueue(), 3000);
+            
+            // Periodic session backup every 5 minutes for all connected instances
+            setInterval(() => this._backupAllSessions(), 5 * 60 * 1000);
+            
             this.initialized = true;
             console.log('✅ WhatsApp Service timers started');
             // Give DB pool 5 s to settle before restoring sessions
             setTimeout(() => this.restoreSessionsFromDB(), 5000);
         } catch (err) {
             console.error('⚠️ WhatsApp Service init error (non-fatal):', err.message);
+        }
+    }
+
+    /**
+     * Backup all connected instances to database
+     * Runs every 5 minutes to ensure session persistence
+     */
+    async _backupAllSessions() {
+        try {
+            console.log('💾 Running periodic session backup...');
+            let backedUp = 0;
+            
+            for (const [instanceName, instance] of this.instances.entries()) {
+                if (instance.state === 'connected' && instance.authDir) {
+                    try {
+                        await this._saveSessionToDB(instanceName, instance.authDir);
+                        backedUp++;
+                    } catch (err) {
+                        console.error(`⚠️  Failed to backup ${instanceName}:`, err.message);
+                    }
+                }
+            }
+            
+            if (backedUp > 0) {
+                console.log(`✅ Backed up ${backedUp} session(s) to database`);
+            }
+        } catch (err) {
+            console.error('⚠️  Periodic backup error:', err.message);
         }
     }
 
@@ -266,8 +298,17 @@ class WhatsAppService {
                     meId: inst.fileAuth.state.creds.me?.id
                 });
                 
+                // Save to filesystem first (required by Baileys)
                 await inst.fileAuth.saveCreds();
                 console.log(`✅ [${instanceName}] creds.update saved to filesystem`);
+                
+                // CRITICAL: Also backup to database for redeployment persistence
+                try {
+                    await this._saveSessionToDB(instanceName, inst.authDir);
+                    console.log(`💾 [${instanceName}] Session auto-backed up to database`);
+                } catch (backupErr) {
+                    console.error(`⚠️  [${instanceName}] Session backup to DB failed (non-fatal):`, backupErr.message);
+                }
             });
             sock.ev.on('messages.upsert', async ({ messages, type }) => {
                 try {
