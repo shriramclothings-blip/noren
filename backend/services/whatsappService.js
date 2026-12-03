@@ -721,11 +721,6 @@ class WhatsAppService {
                             }
                         }
                     }
-                    } else if (senderPhone.length === 10) {
-                        // 10 digit number - add India code
-                        senderPhone = '91' + senderPhone;
-                        console.log(`📱 Added country code 91: ${senderPhone}`);
-                    }
                     
                     console.log(`📱 Final formatted phone: +${senderPhone}`);
                 }
