@@ -593,7 +593,12 @@ class WhatsAppService {
 
     async handleIncomingMessages(instanceName, messages, type) {
         try {
-            if (type !== 'notify') return;
+            // Log every call so we can see what's arriving
+            console.log(`📨 messages.upsert: type="${type}", count=${messages.length}`);
+
+            // 'notify' = new real-time message, 'append' = history/replay on reconnect
+            // We only auto-reply to 'notify' but we capture both for the chat panel
+            const shouldReply = (type === 'notify');
 
             const instRow = await pool.query(
                 'SELECT id FROM wa_instances WHERE instance_name = $1',
@@ -605,7 +610,11 @@ class WhatsAppService {
             const whatsappAI = require('./whatsappAIService');
 
             for (const msg of messages) {
-                if (!msg.message || msg.key.fromMe) continue;
+                // Log every message so we can debug what arrives
+                console.log(`📨 msg: fromMe=${msg.key.fromMe} jid=${msg.key.remoteJid} keys=${msg.message ? Object.keys(msg.message).join(',') : 'null'}`);
+
+                if (!msg.message) continue;
+                if (msg.key.fromMe) continue;
 
                 const remoteJid = msg.key.remoteJid || '';
 
@@ -652,32 +661,67 @@ class WhatsAppService {
 
                 console.log(`✅ Customer message from: +${senderPhone} (not our number +${myPhone})`);
 
-                // Extract message type and content
+                // Extract message type and content — handle all common WhatsApp message types
                 const messageType = Object.keys(msg.message)[0];
                 let messageContent = '';
 
                 if (messageType === 'conversation') {
                     messageContent = msg.message.conversation;
                 } else if (messageType === 'extendedTextMessage') {
-                    messageContent = msg.message.extendedTextMessage.text;
+                    messageContent = msg.message.extendedTextMessage?.text || '';
+                } else if (messageType === 'imageMessage') {
+                    messageContent = msg.message.imageMessage?.caption || '[Image]';
+                } else if (messageType === 'videoMessage') {
+                    messageContent = msg.message.videoMessage?.caption || '[Video]';
+                } else if (messageType === 'audioMessage') {
+                    messageContent = '[Voice message]';
+                } else if (messageType === 'documentMessage') {
+                    messageContent = `[Document: ${msg.message.documentMessage?.fileName || 'file'}]`;
+                } else if (messageType === 'stickerMessage') {
+                    messageContent = '[Sticker]';
+                } else if (messageType === 'reactionMessage') {
+                    console.log(`⏭️  Skipping reaction`);
+                    continue;
+                } else if (messageType === 'protocolMessage') {
+                    continue;
+                } else if (messageType === 'ephemeralMessage') {
+                    const inner = msg.message.ephemeralMessage?.message;
+                    if (inner) {
+                        const innerType = Object.keys(inner)[0];
+                        if (innerType === 'conversation') messageContent = inner.conversation;
+                        else if (innerType === 'extendedTextMessage') messageContent = inner.extendedTextMessage?.text || '';
+                        else messageContent = `[${innerType}]`;
+                    }
+                } else {
+                    messageContent = `[${messageType}]`;
                 }
 
-                // Save incoming message with formatted phone
-                await pool.query(
-                    `INSERT INTO wa_incoming_messages
-                     (instance_id, sender_phone, sender_name, message_type,
-                      message_content, whatsapp_message_id, received_at)
-                     VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)`,
-                    [instanceId, senderPhone, msg.pushName || 'Unknown',
-                     messageType, messageContent, msg.key.id]
-                );
+                console.log(`📩 messageType="${messageType}" content="${messageContent}" from=+${senderPhone}`);
 
-                console.log(`📩 Incoming from +${senderPhone}: ${messageContent}`);
+                // Always save to DB so Live Chat panel shows the message
+                try {
+                    await pool.query(
+                        `INSERT INTO wa_incoming_messages
+                         (instance_id, sender_phone, sender_name, message_type,
+                          message_content, whatsapp_message_id, received_at)
+                         VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+                         ON CONFLICT (whatsapp_message_id) DO NOTHING`,
+                        [instanceId, senderPhone, msg.pushName || 'Unknown',
+                         messageType, messageContent, msg.key.id]
+                    );
+                } catch (dbErr) {
+                    console.error(`❌ Failed to save incoming message:`, dbErr.message);
+                }
 
                 // ─────────────────────────────────────────────────────────
-                // AI AUTO-REPLY
+                // AI AUTO-REPLY — only for real-time messages (type=notify)
                 // ─────────────────────────────────────────────────────────
-                if (messageContent && messageContent.trim().length > 0) {
+                if (!shouldReply) {
+                    console.log(`⏭️  type=append — saving to DB only, not auto-replying`);
+                    continue;
+                }
+
+                if (messageContent && messageContent.trim().length > 0 && !messageContent.startsWith('[')) {
                     try {
                         // Process message with AI
                         const aiResult = await whatsappAI.processIncomingMessage(
