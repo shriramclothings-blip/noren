@@ -131,14 +131,32 @@ class WhatsAppAIService {
         };
 
         try {
+            // Check if message contains order/tracking/invoice reference
+            const orderRef = message.match(/(?:order|tracking|invoice|#)?([A-Z0-9]{6,20})/i);
+            if (orderRef) {
+                const foundOrder = await this.findOrderByReference(orderRef[1]);
+                if (foundOrder) {
+                    context.specificOrder = foundOrder;
+                    // Get items in this order
+                    const items = await this.getOrderItems(foundOrder.id);
+                    context.orderItems = items;
+                }
+            }
+
             // Fetch customer's order history
             const orderHistory = await this.getCustomerOrders(senderPhone);
             context.orderHistory = orderHistory;
 
-            // For product inquiries, fetch relevant products
+            // For product inquiries, fetch relevant products WITH IMAGES
             if (intent === 'product_inquiry') {
                 const products = await this.searchProducts(message);
                 context.products = products;
+            }
+
+            // If customer asks to see products/catalog, show featured items
+            if (intent === 'product_inquiry' && /show|see|browse|catalog|collection/i.test(message)) {
+                const featured = await this.getFeaturedProducts();
+                context.featuredProducts = featured;
             }
 
             // Fetch business policies
@@ -174,70 +192,96 @@ class WhatsAppAIService {
      * Build prompt for AI
      */
     buildPrompt(message, context, intent, customerName) {
-        const { companyInfo, orderHistory, products, policies, customer } = context;
+        const { companyInfo, orderHistory, products, featuredProducts, specificOrder, orderItems, policies, customer } = context;
 
         let prompt = `You are a helpful WhatsApp customer service chatbot for ${companyInfo.name} - ${companyInfo.tagline}.
 
-IMPORTANT INSTRUCTIONS:
+CRITICAL INSTRUCTIONS:
 - Keep responses SHORT and CONCISE (2-4 sentences max)
+- ALWAYS include product image URLs when talking about products
 - Use emojis appropriately 😊 ✨ 🛍️ 📦 
 - Be friendly, professional, and helpful
-- Always end with asking if they need anything else
 - Never be pushy or salesy
-- Format responses for WhatsApp (no markdown except *bold*)
+- Format for WhatsApp: Use *bold* for emphasis
 
 CUSTOMER INFORMATION:
 ${customer ? `- Name: ${customer.name || customerName}` : `- Name: ${customerName}`}
-${customer ? `- Phone: ${customer.phone}` : `- Phone: Hidden for privacy`}
+${customer ? `- Phone: ${customer.phone}` : ''}
 ${customer ? `- Email: ${customer.email || 'Not provided'}` : ''}
+
+${specificOrder ? `
+SPECIFIC ORDER THEY ASKED ABOUT:
+- Order #${specificOrder.order_id}
+- Status: *${specificOrder.status}*
+- Amount: ₹${specificOrder.total}
+- Payment: ${specificOrder.payment_status} (${specificOrder.payment_method})
+- Tracking ID: ${specificOrder.tracking_id || 'Not yet assigned'}
+- Courier: ${specificOrder.courier_name || 'Will be assigned soon'}
+- Shipped: ${specificOrder.shipped_at ? new Date(specificOrder.shipped_at).toLocaleDateString('en-IN') : 'Not yet'}
+- Estimated Delivery: ${specificOrder.estimated_delivery || 'TBD'}
+- Invoice: ${specificOrder.invoice_number || 'Generating'}
+${orderItems && orderItems.length > 0 ? `
+Items in this order:
+${orderItems.map(item => `  - ${item.product_title} (Qty: ${item.quantity}) - ₹${item.price}`).join('\n')}
+` : ''}
+` : ''}
 
 CUSTOMER'S RECENT ORDERS:
 ${orderHistory && orderHistory.length > 0 ? 
-  orderHistory.map(order => `
-  - Order #${order.order_number} (${order.status})
-    Amount: ₹${order.total}
+  orderHistory.slice(0, 3).map(order => `
+  - Order #${order.order_id} (*${order.status}*)
+    Amount: ₹${order.total} | Payment: ${order.payment_status}
     Date: ${new Date(order.created_at).toLocaleDateString('en-IN')}
-    Tracking: ${order.tracking_number || 'Not yet assigned'}
+    Tracking: ${order.tracking_id || 'Pending'}
+    ${order.invoice_number ? `Invoice: ${order.invoice_number}` : ''}
   `).join('\n') 
   : '- No previous orders found'}
 
 ${products && products.length > 0 ? `
-AVAILABLE PRODUCTS (matching customer query):
+PRODUCTS MATCHING QUERY "${message}":
 ${products.map(p => `
-  - ${p.title}
-    Price: ₹${p.price} ${p.discount_percent ? `(${p.discount_percent}% off)` : ''}
-    Category: ${p.category}
-    ${p.first_image ? `Image: ${p.first_image}` : ''}
-    ${p.avg_rating ? `Rating: ${p.avg_rating}⭐ (${p.review_count} reviews)` : ''}
+📸 *${p.title}*
+   Price: ₹${p.discounted_price || p.price} ${p.discount_percent ? `(${p.discount_percent}% OFF - was ₹${p.price})` : ''}
+   Category: ${p.category} | ${p.gender}
+   ${p.avg_rating ? `Rating: ${p.avg_rating}⭐ (${p.review_count} reviews)` : 'New arrival'}
+   🔗 Image: ${p.first_image || 'No image'}
+   📱 View: ${companyInfo.website}/product/${p.id}
 `).join('\n')}
 
-NOTE: Share product image URL in response if customer asked for photos.
+**IMPORTANT: Include image URLs in your response!**
 ` : ''}
 
-BUSINESS POLICIES:
-${policies.returnPolicy ? `- Return Policy: ${policies.returnPolicy}` : ''}
-${policies.shippingPolicy ? `- Shipping: ${policies.shippingPolicy}` : ''}
-${policies.paymentMethods ? `- Payment: ${policies.paymentMethods}` : ''}
+${featuredProducts && featuredProducts.length > 0 ? `
+FEATURED PRODUCTS TO SHOW:
+${featuredProducts.map(p => `
+📸 *${p.title}*
+   Price: ₹${p.discounted_price || p.price}
+   🔗 ${p.first_image}
+`).join('\n')}
+` : ''}
 
-COMPANY CONTACT:
-- Phone: ${companyInfo.phone}
-- Website: ${companyInfo.website}
+POLICIES:
+- Returns: ${policies.returnPolicy || '7 days return/exchange'}
+- Shipping: ${policies.shippingPolicy || 'Free above ₹999'}
+- Payment: ${policies.paymentMethods || 'COD/Online available'}
 
-CUSTOMER'S MESSAGE:
-"${message}"
+CONTACT:
+Phone: ${companyInfo.phone}
+Website: ${companyInfo.website}
 
-DETECTED INTENT: ${intent}
+CUSTOMER MESSAGE: "${message}"
+INTENT: ${intent}
 
-RESPONSE GUIDELINES:
-${intent === 'greeting' ? '- Greet warmly and ask how you can help' : ''}
-${intent === 'order_tracking' ? '- Provide order status from above data. If tracking number exists, share it.' : ''}
-${intent === 'product_inquiry' ? '- Share product details and images. Ask what they prefer.' : ''}
-${intent === 'return_exchange' ? '- Explain return policy clearly. Ask for order number if not provided.' : ''}
-${intent === 'payment' ? '- Explain payment options. COD and Online payment available.' : ''}
-${intent === 'support' ? '- Acknowledge issue and provide support contact number.' : ''}
-${intent === 'thanks' ? '- Respond warmly and invite them to shop again.' : ''}
+RESPONSE RULES:
+${intent === 'greeting' ? '✓ Greet warmly, introduce yourself, ask how to help' : ''}
+${intent === 'order_tracking' ? '✓ Share order status, tracking ID, delivery date from REAL data above' : ''}
+${intent === 'product_inquiry' ? '✓ MUST include product image URLs! Share price, details, link' : ''}
+${intent === 'return_exchange' ? '✓ Explain policy, ask for order # if needed' : ''}
+${intent === 'payment' ? '✓ Explain payment options clearly' : ''}
+${intent === 'support' ? '✓ Acknowledge, provide support number' : ''}
+${intent === 'thanks' ? '✓ Thank them, invite to shop again' : ''}
 
-Generate a natural, helpful WhatsApp response (2-4 sentences):`;
+Generate WhatsApp response (2-4 sentences, include image URLs for products):`;
 
         return prompt;
     }
@@ -317,7 +361,7 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
     }
 
     /**
-     * Get customer orders by phone
+     * Get customer orders by phone with COMPLETE details
      */
     async getCustomerOrders(phone) {
         try {
@@ -325,14 +369,21 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
             const cleanPhone = phone.replace(/\D/g, '').slice(-10);
 
             const result = await pool.query(
-                `SELECT o.id, o.order_id as order_number, o.status, o.total, 
-                        o.payment_status, o.created_at,
-                        COALESCE(o.tracking_id, '') as tracking_number
+                `SELECT o.id, o.order_id, o.status, o.total, o.subtotal,
+                        o.payment_status, o.payment_method, o.created_at,
+                        o.tracking_id, o.courier_name, 
+                        o.shipped_at, o.delivered_at, o.estimated_delivery,
+                        o.invoice_number, o.invoice_token,
+                        o.full_name, o.email, o.mobile, 
+                        o.address, o.city, o.state, o.pincode,
+                        o.discount_amount, o.delivery_charge,
+                        o.cancellation_reason, o.rejection_reason,
+                        u.name as customer_name, u.email as customer_email
                  FROM src_orders o
                  JOIN src_users u ON o.user_id = u.id
-                 WHERE u.phone LIKE $1
+                 WHERE u.phone LIKE $1 OR o.mobile LIKE $1
                  ORDER BY o.created_at DESC
-                 LIMIT 5`,
+                 LIMIT 10`,
                 [`%${cleanPhone}%`]
             );
 
@@ -344,7 +395,7 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
     }
 
     /**
-     * Search products based on query
+     * Search products with IMAGES - returns images for sending
      */
     async searchProducts(query) {
         try {
@@ -353,10 +404,16 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
             const result = await pool.query(
                 `SELECT p.id, p.title, p.description, p.price, p.discount_percent, p.gender,
                         c.name as category,
+                        CASE WHEN p.discount_percent > 0 
+                             THEN ROUND(p.price - (p.price * p.discount_percent / 100), 0)
+                             ELSE p.price END as discounted_price,
                         (SELECT image_url FROM src_product_images 
                          WHERE product_id = p.id 
                          ORDER BY is_primary DESC, sort_order ASC 
                          LIMIT 1) as first_image,
+                        (SELECT ARRAY_AGG(image_url ORDER BY is_primary DESC, sort_order ASC) 
+                         FROM src_product_images 
+                         WHERE product_id = p.id LIMIT 3) as all_images,
                         (SELECT AVG(rating)::NUMERIC(3,1) FROM src_reviews 
                          WHERE product_id = p.id AND is_hidden = FALSE) as avg_rating,
                         (SELECT COUNT(*) FROM src_reviews 
@@ -368,7 +425,7 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
                    AND (LOWER(p.title) LIKE LOWER($1) 
                         OR LOWER(c.name) LIKE LOWER($1) 
                         OR LOWER(p.description) LIKE LOWER($1))
-                 ORDER BY p.views DESC
+                 ORDER BY p.is_featured DESC, p.views DESC
                  LIMIT 5`,
                 [searchTerm]
             );
@@ -376,6 +433,86 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
             return result.rows;
         } catch (error) {
             console.error('Error searching products:', error);
+            return [];
+        }
+    }
+
+    /**
+     * Get order items (what was ordered in each order)
+     */
+    async getOrderItems(orderId) {
+        try {
+            const result = await pool.query(
+                `SELECT oi.quantity, oi.price, oi.size, oi.color,
+                        p.title as product_title, p.id as product_id,
+                        (SELECT image_url FROM src_product_images 
+                         WHERE product_id = p.id 
+                         ORDER BY is_primary DESC LIMIT 1) as product_image
+                 FROM src_order_items oi
+                 JOIN src_products p ON oi.product_id = p.id
+                 WHERE oi.order_id = $1`,
+                [orderId]
+            );
+            return result.rows;
+        } catch (error) {
+            console.error('Error fetching order items:', error);
+            return [];
+        }
+    }
+
+    /**
+     * Find order by tracking ID, order ID, or invoice number
+     */
+    async findOrderByReference(ref) {
+        try {
+            const cleanRef = ref.trim();
+            const result = await pool.query(
+                `SELECT o.id, o.order_id, o.status, o.total, o.payment_status,
+                        o.payment_method, o.tracking_id, o.courier_name,
+                        o.shipped_at, o.delivered_at, o.estimated_delivery,
+                        o.invoice_number, o.created_at, o.full_name,
+                        o.address, o.city, o.state, o.pincode,
+                        o.cancellation_reason
+                 FROM src_orders o
+                 WHERE o.order_id = $1
+                    OR o.tracking_id = $1
+                    OR o.invoice_number = $1
+                 LIMIT 1`,
+                [cleanRef]
+            );
+            return result.rows[0] || null;
+        } catch (error) {
+            console.error('Error finding order by reference:', error);
+            return null;
+        }
+    }
+
+    /**
+     * Get featured / trending products to show customers
+     */
+    async getFeaturedProducts() {
+        try {
+            const result = await pool.query(
+                `SELECT p.id, p.title, p.description, p.price, p.discount_percent, p.gender,
+                        c.name as category,
+                        CASE WHEN p.discount_percent > 0 
+                             THEN ROUND(p.price - (p.price * p.discount_percent / 100), 0)
+                             ELSE p.price END as discounted_price,
+                        (SELECT image_url FROM src_product_images 
+                         WHERE product_id = p.id 
+                         ORDER BY is_primary DESC, sort_order ASC 
+                         LIMIT 1) as first_image
+                 FROM src_products p
+                 LEFT JOIN src_categories c ON p.category_id = c.id
+                 WHERE p.deleted_at IS NULL 
+                   AND p.status = 'approved'
+                   AND (p.is_featured = true OR p.is_trending = true)
+                 ORDER BY p.is_featured DESC, p.views DESC
+                 LIMIT 5`
+            );
+            return result.rows;
+        } catch (error) {
+            console.error('Error fetching featured products:', error);
             return [];
         }
     }

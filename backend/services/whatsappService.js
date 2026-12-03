@@ -828,16 +828,26 @@ class WhatsAppService {
                             // Add natural delay (2 seconds) to seem human-like
                             setTimeout(async () => {
                                 try {
-                                    console.log(`🤖 Sending AI reply to ${senderPhone}`);
+                                    console.log(`🤖 ========================================`);
+                                    console.log(`🤖 AI REPLY ROUTING DEBUG:`);
+                                    console.log(`🤖 Customer phone (senderPhone): ${senderPhone}`);
+                                    console.log(`🤖 My business phone (myPhone): ${myPhone}`);
+                                    console.log(`🤖 Will send reply to: ${senderPhone}`);
+                                    console.log(`🤖 ========================================`);
                                     
-                                    // Send auto-reply via WhatsApp
+                                    // CRITICAL: Store customer phone in variable BEFORE async call
+                                    const customerPhoneNumber = senderPhone;
+                                    
+                                    console.log(`🤖 Sending AI reply to CUSTOMER: ${customerPhoneNumber}`);
+                                    
+                                    // Send auto-reply via WhatsApp TO CUSTOMER
                                     const reply = await this.sendMessage(
                                         instanceName,
-                                        senderPhone,
+                                        customerPhoneNumber,  // MUST BE CUSTOMER PHONE
                                         aiResult.response
                                     );
 
-                                    // Log the AI reply in database
+                                    // Log the AI reply in database with CUSTOMER phone
                                     await pool.query(
                                         `INSERT INTO wa_message_logs 
                                          (instance_id, recipient_phone, recipient_name, message_content, 
@@ -845,21 +855,24 @@ class WhatsAppService {
                                          VALUES ($1, $2, $3, $4, 'ai_auto_reply', 'sent', $5, CURRENT_TIMESTAMP, $6)`,
                                         [
                                             instanceId,
-                                            senderPhone,
+                                            customerPhoneNumber,  // CUSTOMER phone, not myPhone
                                             msg.pushName || 'Unknown',
                                             aiResult.response,
                                             reply.messageId,
                                             JSON.stringify({
                                                 intent: aiResult.intent,
                                                 automated: true,
-                                                timestamp: new Date().toISOString()
+                                                timestamp: new Date().toISOString(),
+                                                customerPhone: customerPhoneNumber,  // Log for verification
+                                                myPhone: myPhone
                                             })
                                         ]
                                     );
 
-                                    console.log(`✅ AI auto-reply sent to ${senderPhone}`);
+                                    console.log(`✅ AI auto-reply sent to CUSTOMER ${customerPhoneNumber} (NOT to business ${myPhone})`);
                                 } catch (replyError) {
                                     console.error(`❌ Failed to send AI reply: ${replyError.message}`);
+                                    console.error(`❌ Was trying to send to: ${customerPhoneNumber}`);
                                 }
                             }, whatsappAI.responseDelay);
                         }
