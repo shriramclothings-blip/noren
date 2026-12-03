@@ -174,6 +174,20 @@ class WhatsAppService {
                 logger: pino({ level: 'silent' }),
                 markOnlineOnConnect: false,
                 syncFullHistory: false,
+                // Add connection stability settings
+                connectTimeoutMs: 60000,
+                defaultQueryTimeoutMs: 60000,
+                keepAliveIntervalMs: 30000,
+                retryRequestDelayMs: 2000,
+                maxMsgRetryCount: 5,
+                // Important: allow time for key exchange
+                fireInitQueries: false,
+                generateHighQualityLinkPreview: false,
+                getMessage: async (key) => {
+                    return {
+                        conversation: 'Hi'
+                    }
+                }
             });
 
             // Register in memory BEFORE attaching event listeners
@@ -197,7 +211,7 @@ class WhatsAppService {
                 this.handleConnectionUpdate(instanceName, update);
             });
             
-            // Catch WebSocket errors
+            // Catch WebSocket errors before they crash
             sock.ev.on('connection.update', async (update) => {
                 if (update.lastDisconnect?.error) {
                     const error = update.lastDisconnect.error;
@@ -208,10 +222,24 @@ class WhatsAppService {
                         payload: error.output?.payload
                     });
                 }
+                
+                // If connection opens, wait a bit before processing messages
+                if (update.connection === 'open') {
+                    console.log(`⏳ [${instanceName}] Connection opened, waiting for initialization...`);
+                    await delay(3000); // Give time for signal key exchange
+                    console.log(`✅ [${instanceName}] Ready to process messages`);
+                }
             });
             
             sock.ev.on('error', err => {
                 console.error(`💥 [${instanceName}] Socket error:`, err.message);
+                
+                // Don't crash on 515 errors during pairing - they're often transient
+                if (err.message?.includes('Stream Errored') || err.message?.includes('515')) {
+                    console.warn(`⚠️  Suppressing 515 error during initialization - will retry`);
+                    return; // Suppress error, let connection retry naturally
+                }
+                
                 console.error(`Stack:`, err.stack);
             });
             
@@ -371,9 +399,32 @@ class WhatsAppService {
                 if (HARD_REJECT.includes(statusCode) || !shouldReconnect) {
                     await this._clearSessionFully(instanceName, statusCode);
                 } else if (statusCode === 515) {
-                    // 515 during QR phase = client out of sync with server, needs full reset
-                    console.warn(`⚠️  515 during pairing phase — clearing session instead of reconnecting`);
-                    await this._clearSessionFully(instanceName, statusCode);
+                    // 515 during QR phase often means signal keys are still exchanging
+                    // Allow one automatic reconnect before giving up
+                    const retries = this.reconnectAttempts.get(instanceName) || 0;
+                    
+                    if (retries === 0) {
+                        console.warn(`⚠️  515 error - attempting automatic reconnect (keys may still be syncing)`);
+                        this.reconnectAttempts.set(instanceName, 1);
+                        
+                        // Don't clear session - let it reconnect with existing keys
+                        setTimeout(async () => {
+                            console.log(`🔄 Auto-reconnecting ${instanceName} after 515...`);
+                            const inst = this.instances.get(instanceName);
+                            if (!inst) return;
+                            
+                            // Close old socket
+                            try { inst.socket.end(undefined); } catch (_) {}
+                            
+                            // Recreate with same auth
+                            await this.createInstance(instanceName);
+                        }, 5000);
+                        
+                        return; // Don't clear session yet
+                    } else {
+                        console.warn(`⚠️  515 persisted after retry — clearing session`);
+                        await this._clearSessionFully(instanceName, statusCode);
+                    }
                 } else if (TRANSIENT.includes(statusCode) || shouldReconnect) {
                     await this._scheduleReconnect(instanceName, statusCode);
                 }
