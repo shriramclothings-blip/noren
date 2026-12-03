@@ -265,23 +265,24 @@ async function sendOrderCancelled(orderId, reason = 'Requested by customer') {
 
 /**
  * Send login alert notification
+ * Sends directly (not via template queue) so it works as long as WhatsApp is connected.
  */
 async function sendLoginAlert(userId, deviceInfo = {}) {
     try {
         const enabled = await isWhatsAppEnabled('login_alerts');
         if (!enabled) return;
-        
+
         const userResult = await pool.query(
             'SELECT name, phone FROM src_users WHERE id = $1',
             [userId]
         );
-        
+
         if (userResult.rows.length === 0) return;
         const user = userResult.rows[0];
-        
+
         const phone = user.phone;
         if (!phone) return;
-        
+
         const now = new Date();
         const loginTime = now.toLocaleString('en-IN', {
             day: 'numeric',
@@ -291,21 +292,48 @@ async function sendLoginAlert(userId, deviceInfo = {}) {
             minute: '2-digit',
             hour12: true
         });
-        
+
+        // Build message directly — avoids template queue which only runs when
+        // in-memory socket is connected and may silently drop messages.
+        const message =
+`🔔 *Security Alert - New Login*
+
+Hi ${user.name || 'User'}! 👋
+
+A new login was detected on your NOREN Fashion account.
+
+📱 *Login Details:*
+Device: ${deviceInfo.device || 'Unknown Device'}
+Location: ${deviceInfo.location || 'Unknown Location'}
+IP Address: ${deviceInfo.ip || 'N/A'}
+Time: ${loginTime}
+
+✅ Was this you?
+If yes, you can ignore this message.
+
+❌ Not you?
+Secure your account immediately:
+1. Change your password
+2. Contact support: +91 7984626447
+
+🔐 Account security is our priority!
+
+*NOREN Fashion Security Team*`;
+
         const whatsappService = getWhatsAppService();
-        await whatsappService.sendTemplateMessage(
-            'login_alert',
-            phone,
-            {
-                userName: user.name || 'User',
-                deviceName: deviceInfo.device || 'Unknown Device',
-                location: deviceInfo.location || 'Unknown Location',
-                ipAddress: deviceInfo.ip || 'N/A',
-                loginTime: loginTime
-            }
-        );
-        
-        console.log(`✅ Login alert WhatsApp sent to ${phone}`);
+
+        // Find the first connected instance
+        const instanceName = whatsappService.getDefaultInstance
+            ? whatsappService.getDefaultInstance()
+            : 'default';
+
+        if (!instanceName) {
+            console.warn(`⚠️  Login alert skipped for ${phone} — no connected WhatsApp instance`);
+            return;
+        }
+
+        await whatsappService.sendMessage(instanceName, phone, message);
+        console.log(`✅ Login alert sent to ${phone}`);
     } catch (error) {
         console.error('Error sending login alert WhatsApp:', error);
     }

@@ -111,8 +111,16 @@ class WhatsAppService {
     async createInstance(instanceName) {
         try {
             if (this.instances.has(instanceName)) {
-                console.log(`⚠️  Instance ${instanceName} already in memory — skipping`);
-                return { success: false, message: 'Instance already exists' };
+                const inst = this.instances.get(instanceName);
+                // If already connected, just return success
+                if (inst.state === 'connected') {
+                    console.log(`⚠️  Instance ${instanceName} already connected — skipping`);
+                    return { success: false, message: 'Instance already connected' };
+                }
+                // If in-memory but NOT connected (stuck), remove it and recreate
+                console.log(`♻️  Instance ${instanceName} in memory but not connected (state: ${inst.state}) — removing and recreating`);
+                try { inst.socket?.end(undefined); } catch (_) {}
+                this.instances.delete(instanceName);
             }
 
             // Upsert DB row
@@ -1015,7 +1023,6 @@ class WhatsAppService {
                 phoneNumber:       instance?.phoneNumber || row.phone_number,
                 qrCode:            instance?.qr || row.qr_code,
                 connectedAt:       row.connected_at,
-                sessionRestoredAt: row.session_restored_at,
                 isActive:          !!instance,
                 lastError:         instance?.lastError || null
             }

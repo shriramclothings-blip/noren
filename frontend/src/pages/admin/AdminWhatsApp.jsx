@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { MessageSquare, Phone, CheckCircle, XCircle, RefreshCw, Send, Users, BarChart3, MessageCircle } from 'lucide-react';
 import api from '../../utils/api';
 import toast from 'react-hot-toast';
@@ -112,55 +113,72 @@ export default function AdminWhatsApp() {
   const handleConnect = async () => {
     setIsConnecting(true);
     try {
-      // createInstance triggers the Baileys socket — QR appears a few seconds later via polling
-      await api.post('/whatsapp/instances/create', {
-        instanceId: 'default',
-        name: 'NOREN Main Instance'
-      });
+      // createInstance triggers the Baileys socket — QR appears a few seconds later via polling.
+      // Backend accepts instanceName (not instanceId).
+      await api.post('/whatsapp/instances/create', { instanceName: 'default' });
+      toast.success('Connecting… QR code will appear shortly. Check below.');
+    } catch (err) {
+      const msg = err.response?.data?.message || '';
+      // "already connected" is not a real error — just refresh status
+      if (msg.includes('already connected')) {
+        toast.success('WhatsApp is already connected!');
+        fetchStatus();
+        setIsConnecting(false);
+        return;
+      }
+      toast.error(msg || 'Failed to start WhatsApp connection');
+      setIsConnecting(false);
+      return;
+    }
 
-      toast.success('Connecting… QR code will appear shortly');
+    // Poll status every 3 s — stop once connected or QR appears
+    const pollInterval = setInterval(async () => {
+      try {
+        const statusRes = await api.get('/whatsapp/instances/default/status');
+        const data = statusRes.data?.instance || statusRes.data;
+        setStatus(data);
 
-      // Poll getInstanceStatus every 3 seconds for QR / connected state
+        if (data?.status === 'connected') {
+          clearInterval(pollInterval);
+          setQrCode(null);
+          toast.success('WhatsApp connected successfully! ✅');
+          setIsConnecting(false);
+        } else if (data?.qrCode) {
+          setQrCode(data.qrCode);
+        }
+      } catch (_) {}
+    }, 3000);
+
+    // Stop polling after 2 minutes regardless
+    setTimeout(() => {
+      clearInterval(pollInterval);
+      setIsConnecting(false);
+    }, 120000);
+  };
+
+  const handleReset = async () => {
+    if (!confirm('Reset WhatsApp connection? You will need to scan the QR code again.')) return;
+    try {
+      setQrCode(null);
+      setStatus(s => ({ ...s, status: 'connecting' }));
+      await api.post('/whatsapp/instances/default/reset');
+      toast.success('Resetting… QR code will appear in ~10 seconds.');
+
+      // Poll for the new QR
       const pollInterval = setInterval(async () => {
         try {
           const statusRes = await api.get('/whatsapp/instances/default/status');
           const data = statusRes.data?.instance || statusRes.data;
-
-          if (data?.status === 'connected') {
-            clearInterval(pollInterval);
-            setQrCode(null);
-            setStatus(data);
-            toast.success('WhatsApp connected successfully!');
-            setIsConnecting(false);
-          } else if (data?.qrCode) {
+          setStatus(data);
+          if (data?.qrCode) {
             setQrCode(data.qrCode);
-            setStatus(data);
+            clearInterval(pollInterval);
           }
+          if (data?.status === 'connected') clearInterval(pollInterval);
         } catch (_) {}
       }, 3000);
 
-      // Stop polling after 2 minutes
-      setTimeout(() => {
-        clearInterval(pollInterval);
-        setIsConnecting(false);
-      }, 120000);
-
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to connect WhatsApp');
-      setIsConnecting(false);
-    }
-  };
-
-  const handleReset = async () => {
-    if (!confirm('Are you sure you want to reset WhatsApp connection? You will need to scan QR code again.')) {
-      return;
-    }
-    
-    try {
-      await api.post('/whatsapp/instances/default/reset');
-      toast.success('Connection reset. Please reconnect.');
-      setStatus({ ...status, status: 'disconnected' });
-      setQrCode(null);
+      setTimeout(() => clearInterval(pollInterval), 120000);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to reset connection');
     }
@@ -275,89 +293,92 @@ export default function AdminWhatsApp() {
                   {status?.status === 'connected' ? (
                     <>
                       <CheckCircle size={20} style={{ color: '#22c55e' }} />
-                      <span style={{ color: '#22c55e', fontWeight: 600, fontSize: 14 }}>
-                        Connected
+                      <span style={{ color: '#22c55e', fontWeight: 600, fontSize: 14 }}>Connected</span>
+                    </>
+                  ) : status?.status === 'connecting' || status?.status === 'reconnecting' ? (
+                    <>
+                      <RefreshCw size={20} style={{ color: '#f59e0b', animation: 'spin 1s linear infinite' }} />
+                      <span style={{ color: '#f59e0b', fontWeight: 600, fontSize: 14 }}>
+                        {status.status === 'reconnecting' ? 'Reconnecting…' : 'Connecting…'}
                       </span>
                     </>
                   ) : (
                     <>
                       <XCircle size={20} style={{ color: '#ef4444' }} />
-                      <span style={{ color: '#ef4444', fontWeight: 600, fontSize: 14 }}>
-                        Disconnected
-                      </span>
+                      <span style={{ color: '#ef4444', fontWeight: 600, fontSize: 14 }}>Disconnected</span>
                     </>
                   )}
                 </div>
+                {status?.lastError && (
+                  <p style={{ fontSize: 11, color: '#dc2626', marginTop: 6, marginBottom: 0 }}>
+                    {status.lastError}
+                  </p>
+                )}
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
+
+              {/* Action buttons */}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  onClick={fetchStatus}
+                  style={{
+                    padding: '10px 14px', background: '#fff', border: '1px solid #e6e0d8',
+                    cursor: 'pointer', fontSize: 11, fontWeight: 600, letterSpacing: '0.1em',
+                    textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6,
+                  }}
+                >
+                  <RefreshCw size={13} /> Refresh
+                </button>
+
                 {status?.status === 'connected' ? (
+                  <button
+                    onClick={handleReset}
+                    style={{
+                      padding: '10px 16px', background: '#ef4444', color: '#fff', border: 'none',
+                      cursor: 'pointer', fontSize: 11, fontWeight: 600, letterSpacing: '0.1em',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    Logout / Reset
+                  </button>
+                ) : (
                   <>
-                    <button
-                      onClick={fetchStatus}
-                      style={{
-                        padding: '10px 16px',
-                        background: '#fff',
-                        border: '1px solid #e6e0d8',
-                        cursor: 'pointer',
-                        fontSize: 11,
-                        fontWeight: 600,
-                        letterSpacing: '0.1em',
-                        textTransform: 'uppercase',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
-                    >
-                      <RefreshCw size={14} />
-                      Refresh
-                    </button>
+                    {/* Generate QR — always works via reset */}
                     <button
                       onClick={handleReset}
                       style={{
-                        padding: '10px 16px',
-                        background: '#ef4444',
-                        color: '#fff',
-                        border: 'none',
-                        cursor: 'pointer',
-                        fontSize: 11,
-                        fontWeight: 600,
-                        letterSpacing: '0.1em',
+                        padding: '10px 16px', background: '#25D366', color: '#fff', border: 'none',
+                        cursor: 'pointer', fontSize: 11, fontWeight: 600, letterSpacing: '0.1em',
                         textTransform: 'uppercase',
                       }}
                     >
-                      Reset Connection
+                      Generate QR Code
                     </button>
+                    {/* Connect (only shows when no QR yet and not currently looping) */}
+                    {!qrCode && !isConnecting && (
+                      <button
+                        onClick={handleConnect}
+                        style={{
+                          padding: '10px 16px', background: '#1a1a18', color: '#faf9f7', border: 'none',
+                          cursor: 'pointer', fontSize: 11, fontWeight: 600, letterSpacing: '0.1em',
+                          textTransform: 'uppercase',
+                        }}
+                      >
+                        Connect
+                      </button>
+                    )}
+                    {isConnecting && (
+                      <span style={{ padding: '10px 16px', fontSize: 11, color: '#9e9a94', fontWeight: 600, letterSpacing: '0.1em', textTransform: 'uppercase' }}>
+                        Connecting…
+                      </span>
+                    )}
                   </>
-                ) : (
-                  <button
-                    onClick={handleConnect}
-                    disabled={isConnecting}
-                    style={{
-                      padding: '10px 16px',
-                      background: '#25D366',
-                      color: '#fff',
-                      border: 'none',
-                      cursor: isConnecting ? 'not-allowed' : 'pointer',
-                      fontSize: 11,
-                      fontWeight: 600,
-                      letterSpacing: '0.1em',
-                      textTransform: 'uppercase',
-                      opacity: isConnecting ? 0.6 : 1,
-                    }}
-                  >
-                    {isConnecting ? 'Connecting...' : 'Connect WhatsApp'}
-                  </button>
                 )}
               </div>
             </div>
 
+            {/* Connected phone number */}
             {status?.status === 'connected' && status?.phoneNumber && (
-              <div style={{ 
-                background: '#f0fdf4', 
-                border: '1px solid #86efac',
-                padding: '16px',
-                marginTop: 16,
-              }}>
+              <div style={{ background: '#f0fdf4', border: '1px solid #86efac', padding: '16px', marginBottom: 16 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <Phone size={18} style={{ color: '#16a34a' }} />
                   <div>
@@ -365,28 +386,41 @@ export default function AdminWhatsApp() {
                       Connected Number
                     </p>
                     <p style={{ fontSize: 16, color: '#166534', fontWeight: 700, margin: 0 }}>
-                      {status.phoneNumber}
+                      +{status.phoneNumber}
                     </p>
                   </div>
                 </div>
               </div>
             )}
 
-            {qrCode && (
-              <div style={{ marginTop: 24, textAlign: 'center' }}>
-                <p style={{ fontSize: 14, fontWeight: 600, color: '#1a1a18', marginBottom: 16 }}>
-                  Scan this QR code with WhatsApp
-                </p>
-                <div style={{ 
-                  display: 'inline-block',
-                  padding: 20,
-                  background: '#fff',
-                  border: '2px solid #e6e0d8',
-                }}>
-                  <img src={qrCode} alt="WhatsApp QR Code" style={{ width: 256, height: 256 }} />
+            {/* QR Code display */}
+            {qrCode && status?.status !== 'connected' && (
+              <div style={{ marginTop: 8, textAlign: 'center' }}>
+                <div style={{ background: '#fff8e6', border: '1px solid #fcd34d', padding: '12px 16px', marginBottom: 16, display: 'inline-block' }}>
+                  <p style={{ margin: 0, fontSize: 13, color: '#92400e', fontWeight: 600 }}>
+                    ⏱ QR code expires in ~60 seconds — scan quickly!
+                  </p>
                 </div>
-                <p style={{ fontSize: 12, color: '#9e9a94', marginTop: 12 }}>
-                  Open WhatsApp → Settings → Linked Devices → Link a Device
+                <div style={{ display: 'inline-block', padding: 20, background: '#fff', border: '3px solid #25D366' }}>
+                  <img src={qrCode} alt="WhatsApp QR Code" style={{ width: 260, height: 260, display: 'block' }} />
+                </div>
+                <p style={{ fontSize: 13, color: '#5a5750', marginTop: 14, fontWeight: 500 }}>
+                  Open WhatsApp → <strong>Settings → Linked Devices → Link a Device</strong>
+                </p>
+                <p style={{ fontSize: 11, color: '#9e9a94', marginTop: 4 }}>
+                  After scanning, status will update automatically within 10 seconds
+                </p>
+              </div>
+            )}
+
+            {/* Disconnected guidance */}
+            {status?.status === 'disconnected' && !qrCode && (
+              <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '16px', marginTop: 8 }}>
+                <p style={{ margin: '0 0 8px', fontSize: 13, color: '#991b1b', fontWeight: 600 }}>
+                  WhatsApp is not connected
+                </p>
+                <p style={{ margin: 0, fontSize: 12, color: '#7f1d1d' }}>
+                  Click <strong>Generate QR Code</strong> above, then scan with your WhatsApp mobile app under Settings → Linked Devices.
                 </p>
               </div>
             )}
