@@ -748,7 +748,10 @@ class WhatsAppService {
                 }
 
                 console.log(`✅ Customer message from: +${senderPhone} (not our number +${myPhone})`);
-                let   messageContent = '';
+
+                // Extract message type and content
+                const messageType = Object.keys(msg.message)[0];
+                let messageContent = '';
 
                 if (messageType === 'conversation') {
                     messageContent = msg.message.conversation;
