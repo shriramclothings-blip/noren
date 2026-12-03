@@ -1,4 +1,4 @@
-/**
+﻿/**
  * WhatsApp Service - Industrial Grade Implementation
  * Using @whiskeysockets/baileys for WhatsApp Web API
  *
@@ -1093,6 +1093,41 @@ class WhatsAppService {
         const result = this._normalisePhone(phone);
         console.log(`📱 formatPhoneNumber: "${phone}" → "${result}"`);
         return result;
+    }
+
+    /**
+     * Get the default connected instance name.
+     * Returns the first connected instance name, or null if none are connected.
+     */
+    getDefaultInstance() {
+        // Check env-configured default first
+        const envDefault = process.env.WA_DEFAULT_INSTANCE || 'default';
+        const envInst = this.instances.get(envDefault);
+        if (envInst && envInst.state === 'connected') {
+            return envDefault;
+        }
+
+        // Fall back to any connected instance
+        for (const [name, instance] of this.instances.entries()) {
+            if (instance.state === 'connected') {
+                console.log(`📱 Using connected instance: ${name}`);
+                return name;
+            }
+        }
+
+        console.warn('⚠️  No connected WhatsApp instance found');
+        return null;
+    }
+
+    /**
+     * Returns true if the service is initialized and at least one instance is connected.
+     */
+    isReady() {
+        if (!this.initialized) return false;
+        for (const instance of this.instances.values()) {
+            if (instance.state === 'connected') return true;
+        }
+        return false;
     }
 }
 

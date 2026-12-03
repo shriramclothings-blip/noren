@@ -559,6 +559,8 @@ function sendWhatsAppResetOTP(req, res) {
             return res.status(404).json({ message: 'No account found with this phone number' });
         }
 
+        console.log(`📱 Password reset OTP requested for: ${phone}`);
+
         // Send OTP
         const result = await sendWhatsAppOTP(phone, 'password_reset');
 
@@ -569,15 +571,20 @@ function sendWhatsAppResetOTP(req, res) {
                 phone: phone
             });
         } else {
+            // Return specific error message from the service
             res.status(500).json({
                 success: false,
-                message: result.message || 'Failed to send OTP'
+                message: result.message || 'Failed to send OTP',
+                details: result.error
             });
         }
 
     } catch (error) {
         console.error('Error sending WhatsApp OTP:', error);
-        res.status(500).json({ message: 'Failed to send OTP', error: error.message });
+        res.status(500).json({ 
+            message: 'Failed to send OTP. Please try again or contact support.', 
+            error: error.message 
+        });
     }
     })();
 }
@@ -668,6 +675,8 @@ function phoneSendOTP(req, res) {
 
         const purpose = userCheck.rows.length > 0 ? 'login' : 'registration';
 
+        console.log(`📱 OTP requested for ${phone} - Purpose: ${purpose}`);
+
         // Send OTP via WhatsApp
         const result = await sendWhatsAppOTP(phone, purpose);
 
@@ -679,16 +688,18 @@ function phoneSendOTP(req, res) {
                 isNewUser: purpose === 'registration'
             });
         } else {
+            // Return detailed error from WhatsApp service
             res.status(500).json({
                 success: false,
-                message: result.message || 'Failed to send OTP'
+                message: result.message || 'Failed to send OTP',
+                details: result.error
             });
         }
 
     } catch (error) {
         console.error('Error sending phone OTP:', error);
         res.status(500).json({ 
-            message: 'Failed to send OTP', 
+            message: 'Failed to send OTP. Please try again or contact support.', 
             error: error.message 
         });
     }

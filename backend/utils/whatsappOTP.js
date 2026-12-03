@@ -19,21 +19,64 @@ function generateOTP() {
  */
 async function sendWhatsAppOTP(phone, purpose = 'password_reset') {
     try {
+        console.log(`📱 [WhatsApp OTP] Starting OTP send process for ${phone}, purpose: ${purpose}`);
+        
         // Lazy load WhatsApp service (avoid blocking server startup)
         const whatsappService = require('../services/whatsappService');
         
+        // Check if WhatsApp service is initialized
+        if (!whatsappService || !whatsappService.initialized) {
+            console.error('❌ WhatsApp service not initialized');
+            return {
+                success: false,
+                message: 'WhatsApp service is not available. Please contact support.'
+            };
+        }
+
+        // Check if service is ready (has at least one connected instance)
+        if (!whatsappService.isReady()) {
+            console.error('❌ No WhatsApp instance is connected');
+            return {
+                success: false,
+                message: 'WhatsApp is not connected. Please try again later or contact support.'
+            };
+        }
+
+        // Get the default connected instance name
+        const instanceName = whatsappService.getDefaultInstance();
+        if (!instanceName) {
+            console.error('❌ No WhatsApp instance available');
+            return {
+                success: false,
+                message: 'WhatsApp is not connected. Please try again later or contact support.'
+            };
+        }
+
+        console.log(`📊 Using WhatsApp instance: ${instanceName}`);
+
         // Generate OTP
         const otp = generateOTP();
         const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
-        // Store OTP in database
-        await pool.query(
-            `INSERT INTO otp_codes (phone_number, otp_code, purpose, expires_at)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (phone_number, purpose) 
-             DO UPDATE SET otp_code = $2, expires_at = $4, created_at = CURRENT_TIMESTAMP, attempts = 0`,
-            [phone, otp, purpose, expiresAt]
-        );
+        console.log(`🔐 Generated OTP: ${otp} for ${phone}`);
+
+        // Store OTP in database FIRST (before sending)
+        try {
+            await pool.query(
+                `INSERT INTO otp_codes (phone_number, otp_code, purpose, expires_at)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (phone_number, purpose) 
+                 DO UPDATE SET otp_code = $2, expires_at = $4, created_at = CURRENT_TIMESTAMP, attempts = 0`,
+                [phone, otp, purpose, expiresAt]
+            );
+            console.log(`💾 OTP stored in database for ${phone}`);
+        } catch (dbError) {
+            console.error('❌ Failed to store OTP in database:', dbError);
+            return {
+                success: false,
+                message: 'Failed to generate OTP. Please try again.'
+            };
+        }
 
         // Prepare WhatsApp message based on purpose
         let message = '';
@@ -91,24 +134,48 @@ Valid for 10 minutes.
 *NOREN Fashion* ✨`;
         }
 
-        // Send via WhatsApp
-        const result = await whatsappService.sendMessage(phone, message, 'default');
+        console.log(`📤 Attempting to send WhatsApp message to ${phone}...`);
 
-        if (result.success) {
-            console.log(`✅ WhatsApp OTP sent to ${phone} for ${purpose}`);
-            return {
-                success: true,
-                message: 'OTP sent successfully via WhatsApp'
-            };
-        } else {
-            throw new Error(result.message || 'Failed to send WhatsApp message');
+        // Send via WhatsApp with retry logic
+        let result;
+        let retryCount = 0;
+        const maxRetries = 2;
+
+        while (retryCount <= maxRetries) {
+            try {
+                // sendMessage(instanceName, recipientPhone, message, options)
+                result = await whatsappService.sendMessage(instanceName, phone, message);
+                
+                if (result && result.success) {
+                    console.log(`✅ WhatsApp OTP sent successfully to ${phone} for ${purpose}`);
+                    return {
+                        success: true,
+                        message: 'OTP sent successfully via WhatsApp'
+                    };
+                } else {
+                    throw new Error(result?.message || 'Unknown error from WhatsApp service');
+                }
+            } catch (sendError) {
+                retryCount++;
+                console.error(`❌ Attempt ${retryCount}/${maxRetries + 1} failed:`, sendError.message);
+                
+                if (retryCount > maxRetries) {
+                    throw sendError;
+                }
+                
+                // Wait before retry (exponential backoff)
+                await new Promise(resolve => setTimeout(resolve, 1000 * retryCount));
+            }
         }
+
+        throw new Error('Failed to send WhatsApp message after retries');
 
     } catch (error) {
         console.error('❌ Error sending WhatsApp OTP:', error);
+        console.error('Stack trace:', error.stack);
         return {
             success: false,
-            message: 'Failed to send OTP via WhatsApp',
+            message: 'Failed to send OTP via WhatsApp. Please try again or contact support.',
             error: error.message
         };
     }
