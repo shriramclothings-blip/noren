@@ -32,17 +32,8 @@ const {
     fetchLatestBaileysVersion
 } = require('@whiskeysockets/baileys');
 const { useDatabaseAuthState } = require('../utils/databaseAuthState');
-const { useMultiFileAuthState } = require('@whiskeysockets/baileys');
-const path = require('path');
-const fs = require('fs');
 const pino = require('pino');
 const { pool } = require('../config/db');
-
-// Create temp directory for auth states
-const AUTH_TEMP_DIR = path.join(__dirname, '..', '.auth_states');
-if (!fs.existsSync(AUTH_TEMP_DIR)) {
-    fs.mkdirSync(AUTH_TEMP_DIR, { recursive: true });
-}
 
 class WhatsAppService {
     constructor() {
@@ -67,9 +58,6 @@ class WhatsAppService {
             setInterval(() => { this.messagesSentThisMinute = 0; }, 60000);
             setInterval(() => this.processQueue(), 3000);
             
-            // Periodic session backup every 5 minutes for all connected instances
-            setInterval(() => this._backupAllSessions(), 5 * 60 * 1000);
-            
             this.initialized = true;
             console.log('✅ WhatsApp Service timers started');
             // Give DB pool 5 s to settle before restoring sessions
@@ -80,36 +68,8 @@ class WhatsAppService {
     }
 
     /**
-     * Backup all connected instances to database
-     * Runs every 5 minutes to ensure session persistence
-     */
-    async _backupAllSessions() {
-        try {
-            console.log('💾 Running periodic session backup...');
-            let backedUp = 0;
-            
-            for (const [instanceName, instance] of this.instances.entries()) {
-                if (instance.state === 'connected' && instance.authDir) {
-                    try {
-                        await this._saveSessionToDB(instanceName, instance.authDir);
-                        backedUp++;
-                    } catch (err) {
-                        console.error(`⚠️  Failed to backup ${instanceName}:`, err.message);
-                    }
-                }
-            }
-            
-            if (backedUp > 0) {
-                console.log(`✅ Backed up ${backedUp} session(s) to database`);
-            }
-        } catch (err) {
-            console.error('⚠️  Periodic backup error:', err.message);
-        }
-    }
-
-    /**
      * On every server boot, reconnect instances that have saved session_data.
-     * Baileys will resume the existing WA session silently — no QR needed.
+     * useDatabaseAuthState handles the actual key loading — this just triggers createInstance.
      */
     async restoreSessionsFromDB() {
         try {
@@ -175,23 +135,10 @@ class WhatsAppService {
                 );
             }
 
-            // Use file-based auth state for pairing (required by Baileys for encryption keys)
-            const authDir = path.join(AUTH_TEMP_DIR, instanceName);
-            if (!fs.existsSync(authDir)) {
-                fs.mkdirSync(authDir, { recursive: true });
-            }
-            
-            // Try to restore session from database to filesystem
-            const hasExistingSession = await this._restoreSessionFromDB(instanceName, authDir);
-            if (hasExistingSession) {
-                console.log(`♻️  [${instanceName}] Using restored session from database`);
-            } else {
-                console.log(`🆕 [${instanceName}] No session — creating fresh credentials`);
-            }
-            
-            console.log(`📂 Using file-based auth state from: ${authDir}`);
-            
-            const fileAuth = await useMultiFileAuthState(authDir);
+            // ── Auth state: DB-only (no filesystem backup) ───────────────────
+            // useDatabaseAuthState stores each key individually on every write.
+            // No monolithic JSON blob = no corruption = no Bad MAC loops.
+            const dbAuth = await useDatabaseAuthState(instanceName);
 
             // Fetch latest WA Web version from Baileys
             const { version, isLatest } = await fetchLatestBaileysVersion();
@@ -199,36 +146,34 @@ class WhatsAppService {
 
             console.log(`🔧 Creating WhatsApp socket for ${instanceName}…`);
 
-            // Custom logger: intercept Bad MAC errors from Baileys internals
-            // These never fire as socket 'error' events — they're logged by Baileys directly
+            // Custom logger: intercept Bad MAC from Baileys internals.
+            // These never surface as socket 'error' events.
             let badMacDetected = false;
             const baileysLogger = pino({ level: 'silent' });
-            // Monkey-patch error method to catch Bad MAC
-            const origError = baileysLogger.error?.bind(baileysLogger);
+            const _origError = baileysLogger.error?.bind(baileysLogger);
             baileysLogger.error = (...args) => {
                 const msg = JSON.stringify(args);
                 if (!badMacDetected && (msg.includes('Bad MAC') || msg.includes('Failed to decrypt'))) {
                     badMacDetected = true;
-                    console.error(`🔴 [${instanceName}] Bad MAC detected via logger — scheduling session wipe`);
-                    setTimeout(async () => {
-                        try {
-                            await pool.query(
-                                `UPDATE wa_instances SET session_data = NULL, status = 'disconnected', phone_number = NULL, updated_at = CURRENT_TIMESTAMP WHERE instance_name = $1`,
-                                [instanceName]
-                            );
-                            const inst = this.instances.get(instanceName);
-                            if (inst?.socket) { try { inst.socket.end(undefined); } catch (_) {} }
-                            this.instances.delete(instanceName);
-                            console.error(`🔴 [${instanceName}] Corrupt session wiped — QR scan required`);
-                        } catch (e) { console.error('Bad MAC wipe failed:', e.message); }
-                    }, 5000);
+                    console.error(`🔴 [${instanceName}] Bad MAC — wiping corrupt session`);
+                    pool.query(
+                        `UPDATE wa_instances SET session_data = NULL, status = 'disconnected',
+                         phone_number = NULL, updated_at = CURRENT_TIMESTAMP
+                         WHERE instance_name = $1`,
+                        [instanceName]
+                    ).then(() => {
+                        const inst = this.instances.get(instanceName);
+                        if (inst?.socket) { try { inst.socket.end(undefined); } catch (_) {} }
+                        this.instances.delete(instanceName);
+                        console.error(`🔴 [${instanceName}] Session wiped — go to WhatsApp Manager and scan QR`);
+                    }).catch(e => console.error('Bad MAC DB wipe failed:', e.message));
                 }
-                if (origError) origError(...args);
+                if (_origError) _origError(...args);
             };
 
             const sock = makeWASocket({
                 version,
-                auth: fileAuth.state,
+                auth: dbAuth.state,
                 browser: Browsers.ubuntu('Chrome'),
                 logger: baileysLogger,
                 markOnlineOnConnect: false,
@@ -252,14 +197,13 @@ class WhatsAppService {
             // Register in memory BEFORE attaching event listeners
             this.instances.set(instanceName, {
                 socket:      sock,
-                fileAuth:    fileAuth,  // Store for event handlers
-                authDir:     authDir,   // Store for backup
+                dbAuth,                 // DB-backed auth state
                 state:       'connecting',
                 qr:          null,
                 phoneNumber: null,
                 connectedAt: null,
                 lastError:   null,
-                badMacCount: 0          // Track Bad MAC errors to auto-wipe corrupt sessions
+                badMacCount: 0
             });
 
             console.log(`✅ WhatsApp socket created for ${instanceName}`);
@@ -332,30 +276,9 @@ class WhatsAppService {
             sock.ev.on('creds.update', async () => {
                 const inst = this.instances.get(instanceName);
                 if (!inst) return;
-                
-                const hasNoiseKey = !!inst.fileAuth.state.creds.noiseKey;
-                const hasSignedIdentityKey = !!inst.fileAuth.state.creds.signedIdentityKey;
-                const hasMe = !!inst.fileAuth.state.creds.me;
-                
-                console.log(`🔐 [${instanceName}] creds.update fired:`, {
-                    totalKeys: Object.keys(inst.fileAuth.state.creds).length,
-                    hasNoiseKey,
-                    hasSignedIdentityKey,
-                    hasMe,
-                    meId: inst.fileAuth.state.creds.me?.id
-                });
-                
-                // Save to filesystem first (required by Baileys)
-                await inst.fileAuth.saveCreds();
-                console.log(`✅ [${instanceName}] creds.update saved to filesystem`);
-                
-                // CRITICAL: Also backup to database for redeployment persistence
-                try {
-                    await this._saveSessionToDB(instanceName, inst.authDir);
-                    console.log(`💾 [${instanceName}] Session auto-backed up to database`);
-                } catch (backupErr) {
-                    console.error(`⚠️  [${instanceName}] Session backup to DB failed (non-fatal):`, backupErr.message);
-                }
+                // DB auth state saves automatically — just call saveCreds()
+                await inst.dbAuth.saveCreds();
+                console.log(`💾 [${instanceName}] Credentials saved to database`);
             });
             sock.ev.on('messages.upsert', async ({ messages, type }) => {
                 try {
@@ -456,15 +379,6 @@ class WhatsAppService {
 
                 console.log(`📞 Phone number: ${phoneNumber}`);
 
-                // Backup session to database for persistence across deployments
-                try {
-                    console.log(`💾 Backing up session to database...`);
-                    await this._saveSessionToDB(instanceName, instance.authDir);
-                    console.log(`✅ Session backed up to database`);
-                } catch (backupErr) {
-                    console.error(`⚠️  Session backup failed (non-fatal):`, backupErr.message);
-                }
-
                 await pool.query(
                     `UPDATE wa_instances
                      SET status              = 'connected',
@@ -541,129 +455,6 @@ class WhatsAppService {
             console.error(`❌ CRITICAL in handleConnectionUpdate(${instanceName}):`, err);
             const inst = this.instances.get(instanceName);
             if (inst) inst.lastError = `Critical error: ${err.message}`;
-        }
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // Helper: Save file-based session to database
-    // ─────────────────────────────────────────────────────────────────────────
-    
-    async _saveSessionToDB(instanceName, authDir) {
-        try {
-            if (!fs.existsSync(authDir)) {
-                console.warn(`⚠️  [${instanceName}] authDir does not exist, skipping backup`);
-                return;
-            }
-
-            const files = fs.readdirSync(authDir);
-            const sessionData = {};
-            let skipped = 0;
-
-            for (const file of files) {
-                const filePath = path.join(authDir, file);
-                try {
-                    const raw = fs.readFileSync(filePath, 'utf8');
-                    if (!raw || raw.trim() === '') {
-                        // Empty file — skip, not safe to store
-                        skipped++;
-                        continue;
-                    }
-                    const parsed = JSON.parse(raw);
-                    sessionData[file] = parsed;
-                } catch (fileErr) {
-                    // Corrupt / partially-written file — skip this one, keep the rest
-                    console.warn(`⚠️  [${instanceName}] Skipping corrupt session file "${file}": ${fileErr.message}`);
-                    skipped++;
-                }
-            }
-
-            const saved = Object.keys(sessionData).length;
-            if (saved === 0) {
-                console.warn(`⚠️  [${instanceName}] No valid session files to back up (${skipped} skipped)`);
-                return;
-            }
-
-            // Only overwrite DB if we have at least creds.json — the minimum required file
-            if (!sessionData['creds.json']) {
-                console.warn(`⚠️  [${instanceName}] creds.json missing from backup set — skipping DB write to avoid overwriting good session`);
-                return;
-            }
-
-            await pool.query(
-                `UPDATE wa_instances SET session_data = $1, updated_at = CURRENT_TIMESTAMP
-                 WHERE instance_name = $2`,
-                [JSON.stringify(sessionData), instanceName]
-            );
-
-            console.log(`💾 [${instanceName}] Session backed up to database (${saved} files, ${skipped} skipped)`);
-        } catch (err) {
-            console.error(`❌ [${instanceName}] Failed to backup session:`, err.message);
-        }
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // Helper: Restore session from database to filesystem
-    // ─────────────────────────────────────────────────────────────────────────
-    
-    async _restoreSessionFromDB(instanceName, authDir) {
-        try {
-            const result = await pool.query(
-                `SELECT session_data FROM wa_instances WHERE instance_name = $1`,
-                [instanceName]
-            );
-
-            if (result.rows.length === 0 || !result.rows[0].session_data) {
-                console.log(`ℹ️  [${instanceName}] No session data in database`);
-                return false;
-            }
-
-            // session_data may be stored as a string (from JSON.stringify) or already an object
-            let sessionData = result.rows[0].session_data;
-            if (typeof sessionData === 'string') {
-                try {
-                    sessionData = JSON.parse(sessionData);
-                } catch (parseErr) {
-                    console.error(`❌ [${instanceName}] DB session_data is not valid JSON — clearing corrupt entry`);
-                    await pool.query(
-                        `UPDATE wa_instances SET session_data = NULL WHERE instance_name = $1`,
-                        [instanceName]
-                    );
-                    return false;
-                }
-            }
-
-            // Validate the minimum required key exists
-            if (!sessionData['creds.json']) {
-                console.warn(`⚠️  [${instanceName}] DB session missing creds.json — clearing and starting fresh`);
-                await pool.query(
-                    `UPDATE wa_instances SET session_data = NULL WHERE instance_name = $1`,
-                    [instanceName]
-                );
-                return false;
-            }
-
-            // Create auth directory if it doesn't exist
-            if (!fs.existsSync(authDir)) {
-                fs.mkdirSync(authDir, { recursive: true });
-            }
-
-            // Write each file from database to filesystem
-            let written = 0;
-            for (const [filename, content] of Object.entries(sessionData)) {
-                try {
-                    const filePath = path.join(authDir, filename);
-                    fs.writeFileSync(filePath, JSON.stringify(content, null, 2));
-                    written++;
-                } catch (writeErr) {
-                    console.warn(`⚠️  [${instanceName}] Could not write "${filename}": ${writeErr.message}`);
-                }
-            }
-
-            console.log(`✅ [${instanceName}] Session restored from database (${written} files written)`);
-            return written > 0;
-        } catch (err) {
-            console.error(`❌ [${instanceName}] Failed to restore session from DB:`, err.message);
-            return false;
         }
     }
 
