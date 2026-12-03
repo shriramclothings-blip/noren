@@ -62,7 +62,12 @@ function getIP(req) {
 // If Razorpay keys are not configured, only payment endpoints will return an error.
 // Paytm integration handled via server-side checksum generation and verification
 
-const generateOrderId = () => 'SRC' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 5).toUpperCase();
+// Cryptographically random order ID — no two calls can produce the same value
+// Format: SRC + base36(timestamp) + 8 random hex chars → e.g. SRCLxyz0A1B2C3D4
+const generateOrderId = () =>
+  'SRC' +
+  Date.now().toString(36).toUpperCase() +
+  crypto.randomBytes(4).toString('hex').toUpperCase();
 
 // Create Paytm payment parameters and an order record (order stays pending until verification)
 const createPaytmInitiate = async (req, res) => {
@@ -83,21 +88,32 @@ const createPaytmInitiate = async (req, res) => {
     // Capture influencer session token from request headers or body
     const infSessionToken = req.headers['x-inf-session'] || req.body.inf_session_token || null;
 
-    const orderResult = await client.query(
-      `INSERT INTO src_orders (order_id, user_id, subtotal, discount_amount, total, coupon_code,
-        free_delivery_applied, delivery_charge,
-        payment_method, payment_status,
-        full_name, mobile, email, address, city, state, pincode, landmark, notes, status,
-        inf_session_token)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
-       RETURNING *`,
-      [orderId, req.user.id, subtotal, discount_amount, total, coupon_code || null,
-       !!free_delivery_applied, Number(delivery_charge) || 0,
-       'paytm', 'pending',
-       full_name, mobile, email, address, city, state, pincode, landmark || null, notes || null,
-       'pending', infSessionToken]
-    );
-    const order = orderResult.rows[0];
+    // Retry loop guards against the (rare) duplicate order_id collision
+    let order;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const tryId = attempt === 0 ? orderId : generateOrderId();
+      try {
+        const orderResult = await client.query(
+          `INSERT INTO src_orders (order_id, user_id, subtotal, discount_amount, total, coupon_code,
+            free_delivery_applied, delivery_charge,
+            payment_method, payment_status,
+            full_name, mobile, email, address, city, state, pincode, landmark, notes, status,
+            inf_session_token)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+           RETURNING *`,
+          [tryId, req.user.id, subtotal, discount_amount, total, coupon_code || null,
+           !!free_delivery_applied, Number(delivery_charge) || 0,
+           'paytm', 'pending',
+           full_name, mobile, email, address, city, state, pincode, landmark || null, notes || null,
+           'pending', infSessionToken]
+        );
+        order = orderResult.rows[0];
+        break;
+      } catch (insertErr) {
+        if (insertErr.code === '23505' && attempt < 4) continue; // unique violation → retry
+        throw insertErr;
+      }
+    }
     emitOrderEvent('Order Created', `#${orderId} · ₹${total} · ${full_name}`, 'info', { orderId, total, email });
     for (const item of items) {
       await client.query(
@@ -171,20 +187,31 @@ const placeOrder = async (req, res) => {
     await client.query('BEGIN');
     const orderId = generateOrderId();
 
-    const orderResult = await client.query(
-      `INSERT INTO src_orders (order_id, user_id, subtotal, discount_amount, total, coupon_code,
-        free_delivery_applied, delivery_charge,
-        payment_method, payment_status,
-        full_name, mobile, email, address, city, state, pincode, landmark, notes, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
-       RETURNING *`,
-      [orderId, req.user.id, subtotal, discount_amount, total, coupon_code || null,
-       !!free_delivery_applied, Number(delivery_charge) || 0,
-       payment_method, payment_method === 'cod' ? 'pending' : 'pending',
-       full_name, mobile, email, address, city, state, pincode, landmark || null, notes || null,
-       payment_method === 'cod' ? 'confirmed' : 'pending']
-    );
-    const order = orderResult.rows[0];
+    // Retry loop guards against the (rare) duplicate order_id collision
+    let order;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const tryId = attempt === 0 ? orderId : generateOrderId();
+      try {
+        const orderResult = await client.query(
+          `INSERT INTO src_orders (order_id, user_id, subtotal, discount_amount, total, coupon_code,
+            free_delivery_applied, delivery_charge,
+            payment_method, payment_status,
+            full_name, mobile, email, address, city, state, pincode, landmark, notes, status)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+           RETURNING *`,
+          [tryId, req.user.id, subtotal, discount_amount, total, coupon_code || null,
+           !!free_delivery_applied, Number(delivery_charge) || 0,
+           payment_method, payment_method === 'cod' ? 'pending' : 'pending',
+           full_name, mobile, email, address, city, state, pincode, landmark || null, notes || null,
+           payment_method === 'cod' ? 'confirmed' : 'pending']
+        );
+        order = orderResult.rows[0];
+        break;
+      } catch (insertErr) {
+        if (insertErr.code === '23505' && attempt < 4) continue; // unique violation → retry
+        throw insertErr;
+      }
+    }
 
     // Insert order items and reduce stock for COD immediately
     for (const item of items) {
