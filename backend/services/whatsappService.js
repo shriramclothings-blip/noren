@@ -407,16 +407,16 @@ class WhatsAppService {
                         console.warn(`⚠️  515 error - attempting automatic reconnect (keys may still be syncing)`);
                         this.reconnectAttempts.set(instanceName, 1);
                         
-                        // Don't clear session - let it reconnect with existing keys
-                        setTimeout(async () => {
-                            console.log(`🔄 Auto-reconnecting ${instanceName} after 515...`);
-                            const inst = this.instances.get(instanceName);
-                            if (!inst) return;
-                            
-                            // Close old socket
+                        // Close and remove old socket from memory
+                        const inst = this.instances.get(instanceName);
+                        if (inst?.socket) {
                             try { inst.socket.end(undefined); } catch (_) {}
-                            
-                            // Recreate with same auth
+                        }
+                        this.instances.delete(instanceName);
+                        
+                        // Reconnect after delay with existing session files
+                        setTimeout(async () => {
+                            console.log(`🔄 Auto-reconnecting ${instanceName} with saved credentials...`);
                             await this.createInstance(instanceName);
                         }, 5000);
                         
