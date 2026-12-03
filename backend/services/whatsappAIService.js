@@ -327,7 +327,7 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
             const result = await pool.query(
                 `SELECT o.id, o.order_id as order_number, o.status, o.total, 
                         o.payment_status, o.created_at,
-                        COALESCE(o.awb, o.tracking_id, '') as tracking_number
+                        COALESCE(o.tracking_id, '') as tracking_number
                  FROM src_orders o
                  JOIN src_users u ON o.user_id = u.id
                  WHERE u.phone LIKE $1
