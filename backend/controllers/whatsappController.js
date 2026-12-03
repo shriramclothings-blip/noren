@@ -827,12 +827,13 @@ exports.replyToConversation = async (req, res) => {
               message_type, status, whatsapp_message_id, sent_at, metadata)
              VALUES 
              ((SELECT id FROM wa_instances WHERE instance_name = $1), 
-              $2, $3, 'manual_reply', 'sent', $4, CURRENT_TIMESTAMP, $5)`,
+              $2, $3, $4, 'manual_reply', 'sent', $5, CURRENT_TIMESTAMP, $6)`,
             [
                 instanceName,
                 phone,
-                message,
-                result.messageId,
+                '', // recipient_name - empty for now
+                message, // message_content
+                result.messageId, // whatsapp_message_id
                 JSON.stringify({ 
                     source: 'live_chat', 
                     admin_id: req.user?.id || null,

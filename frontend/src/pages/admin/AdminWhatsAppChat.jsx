@@ -20,6 +20,29 @@ export default function AdminWhatsAppChat() {
   const messagesEndRef = useRef(null);
   const autoRefreshRef = useRef(null);
 
+  // Format phone number for display
+  const formatPhoneDisplay = (phone) => {
+    if (!phone) return 'Unknown';
+    
+    // Remove all non-digit characters
+    let cleaned = phone.replace(/\D/g, '');
+    
+    // Handle WhatsApp prefix (1119)
+    if (cleaned.length === 15 && cleaned.startsWith('1119')) {
+      cleaned = cleaned.substring(4);
+    }
+    
+    // Extract last 10 digits if it's a valid Indian number
+    if (cleaned.length >= 10) {
+      const last10 = cleaned.slice(-10);
+      // Format as +91 XXXXX XXXXX
+      return `+91 ${last10.substring(0, 5)} ${last10.substring(5)}`;
+    }
+    
+    // Fallback to adding + prefix
+    return `+${cleaned}`;
+  };
+
   useEffect(() => {
     fetchConversations();
     fetchUnreadCount();
@@ -441,7 +464,7 @@ export default function AdminWhatsAppChat() {
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <Phone size={12} style={{ color: '#9e9a94' }} />
                         <p style={{ fontSize: 12, color: '#9e9a94', margin: 0 }}>
-                          {conv.sender_phone}
+                          {formatPhoneDisplay(conv.sender_phone)}
                         </p>
                       </div>
                       <p style={{ 
@@ -521,7 +544,7 @@ export default function AdminWhatsAppChat() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <Phone size={12} style={{ color: '#9e9a94' }} />
                       <p style={{ fontSize: 12, color: '#9e9a94', margin: 0 }}>
-                        {selectedConversation.sender_phone}
+                        {formatPhoneDisplay(selectedConversation.sender_phone)}
                       </p>
                     </div>
                   </div>

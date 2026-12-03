@@ -680,19 +680,31 @@ class WhatsAppService {
                     senderPhone = senderPhone.replace(/\D/g, '');
                     
                     // Handle different WhatsApp phone formats
-                    // WhatsApp format: 919876543210 (country code + 10 digits)
-                    // If it's longer than 12 digits, it might have extra prefix
-                    if (senderPhone.length > 12) {
-                        // Extract last 12 digits (country code + number)
-                        senderPhone = senderPhone.slice(-12);
-                    }
+                    // Standard format: 919876543210 (country code + 10 digits = 12 digits)
+                    // WhatsApp prefixed: 111939876543210 (1119 prefix + 91 + 10 digits = 15 digits)
                     
-                    // If doesn't start with 91 and is 10 digits, add India code
-                    if (senderPhone.length === 10) {
+                    if (senderPhone.length === 15 && senderPhone.startsWith('1119')) {
+                        // Remove WhatsApp prefix (1119) to get country code + number
+                        senderPhone = senderPhone.substring(4);  // 919876543210
+                        console.log(`📱 Removed WhatsApp prefix 1119: ${senderPhone}`);
+                    } else if (senderPhone.length > 12 && !senderPhone.startsWith('91')) {
+                        // Unknown format - try to extract 91 + 10 digits pattern
+                        const match = senderPhone.match(/91(\d{10})/);
+                        if (match) {
+                            senderPhone = '91' + match[1];
+                            console.log(`📱 Extracted from pattern: ${senderPhone}`);
+                        } else {
+                            // Last resort - take last 12 digits
+                            senderPhone = senderPhone.slice(-12);
+                            console.log(`📱 Fallback last 12: ${senderPhone}`);
+                        }
+                    } else if (senderPhone.length === 10) {
+                        // 10 digit number - add India code
                         senderPhone = '91' + senderPhone;
+                        console.log(`📱 Added country code 91: ${senderPhone}`);
                     }
                     
-                    console.log(`📱 Formatted phone: +${senderPhone}`);
+                    console.log(`📱 Final formatted phone: +${senderPhone}`);
                 }
                 
                 const messageType   = Object.keys(msg.message)[0];
@@ -1017,8 +1029,30 @@ class WhatsAppService {
     // ─────────────────────────────────────────────────────────────────────────
 
     formatPhoneNumber(phone) {
+        // Remove all non-digit characters
         let cleaned = phone.replace(/\D/g, '');
-        if (cleaned.length === 10) cleaned = '91' + cleaned;
+        
+        // Handle WhatsApp prefix (1119)
+        if (cleaned.length === 15 && cleaned.startsWith('1119')) {
+            cleaned = cleaned.substring(4);  // Remove 1119 prefix
+        }
+        
+        // Extract 91 + 10 digit pattern if present
+        if (cleaned.length > 12 && !cleaned.startsWith('91')) {
+            const match = cleaned.match(/91(\d{10})/);
+            if (match) {
+                cleaned = '91' + match[1];
+            } else {
+                // Fallback: take last 12 digits
+                cleaned = cleaned.slice(-12);
+            }
+        }
+        
+        // Add country code if only 10 digits
+        if (cleaned.length === 10) {
+            cleaned = '91' + cleaned;
+        }
+        
         return cleaned;
     }
 }
