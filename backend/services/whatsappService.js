@@ -668,11 +668,22 @@ class WhatsAppService {
             for (const msg of messages) {
                 if (!msg.message || msg.key.fromMe) continue;
 
+                // Skip group messages
+                if (msg.key.remoteJid.endsWith('@g.us')) continue;
+
                 // Format phone number properly
                 let senderPhone = msg.key.remoteJid?.split('@')[0];
                 
+                // ── CRITICAL: Get our own number so we never reply to ourselves ──
+                const instance = this.instances.get(instanceName);
+                const myRawId  = instance?.socket?.user?.id || '';          // e.g. "919328376558:76@s.whatsapp.net"
+                const myPhone  = myRawId.split(':')[0].split('@')[0];       // e.g. "919328376558"
+
                 // Log raw phone for debugging
-                console.log(`📱 Raw phone from WhatsApp: ${senderPhone}`);
+                console.log(`📱 Raw remoteJid: ${msg.key.remoteJid}`);
+                console.log(`📱 Raw senderPhone: ${senderPhone}`);
+                console.log(`📱 My phone: ${myPhone}`);
+                console.log(`📱 fromMe: ${msg.key.fromMe}`);
                 
                 // Clean and format phone number
                 if (senderPhone) {
@@ -724,8 +735,19 @@ class WhatsAppService {
                     
                     console.log(`📱 Final formatted phone: +${senderPhone}`);
                 }
-                
-                const messageType   = Object.keys(msg.message)[0];
+
+                // ── CRITICAL GUARD: Never reply to our own number ──────────
+                if (myPhone && senderPhone === myPhone) {
+                    console.log(`⏭️  SKIPPING: message remoteJid is our own number (${senderPhone}) — not a customer`);
+                    continue;
+                }
+                // Also skip if last-10 of senderPhone matches last-10 of myPhone
+                if (myPhone && senderPhone.slice(-10) === myPhone.slice(-10)) {
+                    console.log(`⏭️  SKIPPING: remoteJid matches own number by last 10 digits — not a customer`);
+                    continue;
+                }
+
+                console.log(`✅ Customer message from: +${senderPhone} (not our number +${myPhone})`);
                 let   messageContent = '';
 
                 if (messageType === 'conversation') {
@@ -847,8 +869,18 @@ class WhatsAppService {
         }
 
         const phone = this.formatPhoneNumber(recipientPhone);
-        const jid   = `${phone}@s.whatsapp.net`;
-        const sent  = await instance.socket.sendMessage(jid, { text: message, ...options });
+
+        // ── CRITICAL GUARD: Never send to our own number ──────────────────
+        const myRawId = instance.socket?.user?.id || '';
+        const myPhone = myRawId.split(':')[0].split('@')[0];
+        if (myPhone && phone.slice(-10) === myPhone.slice(-10)) {
+            console.error(`🚫 BLOCKED: Refusing to send message to own number (${phone}). myPhone=${myPhone}`);
+            throw new Error(`Cannot send message to own WhatsApp number (${phone}). Check the recipient phone.`);
+        }
+
+        const jid  = `${phone}@s.whatsapp.net`;
+        console.log(`📤 Sending to JID: ${jid} (myPhone: ${myPhone})`);
+        const sent = await instance.socket.sendMessage(jid, { text: message, ...options });
         this.messagesSentThisMinute++;
 
         return {
