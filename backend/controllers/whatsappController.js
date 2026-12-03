@@ -719,7 +719,8 @@ exports.getConversationHistory = async (req, res) => {
                 media_url,
                 received_at as timestamp,
                 is_read,
-                sender_name
+                sender_name,
+                NULL as status
             FROM wa_incoming_messages
             WHERE sender_phone = $1
         `;
