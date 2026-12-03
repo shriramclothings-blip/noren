@@ -823,18 +823,21 @@ exports.replyToConversation = async (req, res) => {
         // Log the outgoing message in database
         await pool.query(
             `INSERT INTO wa_message_logs 
-             (instance_id, recipient_phone, message_content, message_type, status, 
-              whatsapp_message_id, sent_at, replied_by, metadata)
+             (instance_id, recipient_phone, recipient_name, message_content, 
+              message_type, status, whatsapp_message_id, sent_at, metadata)
              VALUES 
              ((SELECT id FROM wa_instances WHERE instance_name = $1), 
-              $2, $3, 'manual_reply', 'sent', $4, CURRENT_TIMESTAMP, $5, $6)`,
+              $2, $3, 'manual_reply', 'sent', $4, CURRENT_TIMESTAMP, $5)`,
             [
                 instanceName,
                 phone,
                 message,
                 result.messageId,
-                req.user?.id || null,
-                JSON.stringify({ source: 'live_chat', timestamp: new Date().toISOString() })
+                JSON.stringify({ 
+                    source: 'live_chat', 
+                    admin_id: req.user?.id || null,
+                    timestamp: new Date().toISOString() 
+                })
             ]
         );
         

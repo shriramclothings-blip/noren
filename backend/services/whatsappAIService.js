@@ -254,7 +254,7 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
         }
 
         const body = JSON.stringify({
-            model: 'llama-3.3-70b-versatile', // Fast and powerful
+            model: 'llama-3.1-70b-versatile', // Groq's available model
             messages: [
                 {
                     role: 'system',
@@ -321,18 +321,18 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
      */
     async getCustomerOrders(phone) {
         try {
-            // Remove country code and format
+            // Remove country code and format - extract last 10 digits
             const cleanPhone = phone.replace(/\D/g, '').slice(-10);
 
             const result = await pool.query(
-                `SELECT o.id, o.order_number, o.status, o.total, o.tracking_number, 
-                        o.payment_status, o.created_at
+                `SELECT o.id, o.order_id as order_number, o.status, o.total, 
+                        o.tracking_number, o.payment_status, o.created_at
                  FROM src_orders o
                  JOIN src_users u ON o.user_id = u.id
-                 WHERE u.phone_number LIKE $1
+                 WHERE u.phone LIKE $1
                  ORDER BY o.created_at DESC
                  LIMIT 5`,
-                [`%${cleanPhone}`]
+                [`%${cleanPhone}%`]
             );
 
             return result.rows;
@@ -384,14 +384,15 @@ Generate a natural, helpful WhatsApp response (2-4 sentences):`;
      */
     async getCustomerInfo(phone) {
         try {
+            // Extract last 10 digits
             const cleanPhone = phone.replace(/\D/g, '').slice(-10);
 
             const result = await pool.query(
-                `SELECT name, email, phone_number as phone, role
+                `SELECT name, email, phone, role
                  FROM src_users
-                 WHERE phone_number LIKE $1
+                 WHERE phone LIKE $1
                  LIMIT 1`,
-                [`%${cleanPhone}`]
+                [`%${cleanPhone}%`]
             );
 
             return result.rows[0] || null;

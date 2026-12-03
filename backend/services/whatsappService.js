@@ -668,7 +668,14 @@ class WhatsAppService {
             for (const msg of messages) {
                 if (!msg.message || msg.key.fromMe) continue;
 
-                const senderPhone   = msg.key.remoteJid?.split('@')[0];
+                // Format phone number properly
+                let senderPhone = msg.key.remoteJid?.split('@')[0];
+                
+                // If phone doesn't start with country code, add India code (91)
+                if (senderPhone && !senderPhone.startsWith('91') && senderPhone.length === 10) {
+                    senderPhone = '91' + senderPhone;
+                }
+                
                 const messageType   = Object.keys(msg.message)[0];
                 let   messageContent = '';
 
@@ -678,7 +685,7 @@ class WhatsAppService {
                     messageContent = msg.message.extendedTextMessage.text;
                 }
 
-                // Save incoming message
+                // Save incoming message with formatted phone
                 await pool.query(
                     `INSERT INTO wa_incoming_messages
                      (instance_id, sender_phone, sender_name, message_type,
@@ -688,7 +695,7 @@ class WhatsAppService {
                      messageType, messageContent, msg.key.id]
                 );
 
-                console.log(`📩 Incoming from ${senderPhone}: ${messageContent}`);
+                console.log(`📩 Incoming from +${senderPhone}: ${messageContent}`);
 
                 // ─────────────────────────────────────────────────────────
                 // AI AUTO-REPLY
