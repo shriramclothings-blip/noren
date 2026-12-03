@@ -64,6 +64,19 @@ router.post('/conversations/:phone/reply', auth, requireRole('admin', 'super_adm
 router.put('/conversations/:phone/mark-read', auth, requireRole('admin', 'super_admin'), whatsappController.markConversationRead);
 
 // ═══════════════════════════════════════════════════════════════
+// AI Chatbot Management Routes
+// ═══════════════════════════════════════════════════════════════
+
+// Get AI chatbot status
+router.get('/ai/status', auth, requireRole('admin', 'super_admin'), whatsappController.getAIStatus);
+
+// Enable/Disable AI chatbot
+router.put('/ai/toggle', auth, requireRole('admin', 'super_admin'), whatsappController.toggleAI);
+
+// Test AI response (without sending real message)
+router.post('/ai/test', auth, requireRole('admin', 'super_admin'), whatsappController.testAI);
+
+// ═══════════════════════════════════════════════════════════════
 // Template Management Routes
 // ═══════════════════════════════════════════════════════════════
 

@@ -919,6 +919,87 @@ exports.getUnreadCount = async (req, res) => {
     }
 };
 
+/**
+ * Get AI Chatbot status
+ * GET /api/whatsapp/ai/status
+ */
+exports.getAIStatus = async (req, res) => {
+    try {
+        const whatsappAI = require('../services/whatsappAIService');
+        const status = whatsappAI.getStatus();
+        
+        res.json({
+            success: true,
+            aiStatus: status
+        });
+    } catch (error) {
+        console.error('Error getting AI status:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to get AI status',
+            error: error.message
+        });
+    }
+};
+
+/**
+ * Enable/Disable AI Chatbot
+ * PUT /api/whatsapp/ai/toggle
+ */
+exports.toggleAI = async (req, res) => {
+    try {
+        const { enabled } = req.body;
+        const whatsappAI = require('../services/whatsappAIService');
+        
+        whatsappAI.setEnabled(enabled);
+        
+        res.json({
+            success: true,
+            message: `AI Chatbot ${enabled ? 'enabled' : 'disabled'}`,
+            enabled: enabled
+        });
+    } catch (error) {
+        console.error('Error toggling AI:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to toggle AI',
+            error: error.message
+        });
+    }
+};
+
+/**
+ * Test AI response (for testing without sending real message)
+ * POST /api/whatsapp/ai/test
+ */
+exports.testAI = async (req, res) => {
+    try {
+        const { message, phone = '1234567890' } = req.body;
+        
+        if (!message) {
+            return res.status(400).json({
+                success: false,
+                message: 'Message is required'
+            });
+        }
+        
+        const whatsappAI = require('../services/whatsappAIService');
+        const result = await whatsappAI.processIncomingMessage(phone, message, 'Test User');
+        
+        res.json({
+            success: true,
+            aiResponse: result
+        });
+    } catch (error) {
+        console.error('Error testing AI:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to test AI',
+            error: error.message
+        });
+    }
+};
+
 module.exports = exports;
 
 /**

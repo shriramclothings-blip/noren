@@ -644,6 +644,8 @@ class WhatsAppService {
             if (instRow.rows.length === 0) return;
             const instanceId = instRow.rows[0].id;
 
+            const whatsappAI = require('./whatsappAIService');
+
             for (const msg of messages) {
                 if (!msg.message || msg.key.fromMe) continue;
 
@@ -657,6 +659,7 @@ class WhatsAppService {
                     messageContent = msg.message.extendedTextMessage.text;
                 }
 
+                // Save incoming message
                 await pool.query(
                     `INSERT INTO wa_incoming_messages
                      (instance_id, sender_phone, sender_name, message_type,
@@ -667,6 +670,63 @@ class WhatsAppService {
                 );
 
                 console.log(`📩 Incoming from ${senderPhone}: ${messageContent}`);
+
+                // ─────────────────────────────────────────────────────────
+                // AI AUTO-REPLY
+                // ─────────────────────────────────────────────────────────
+                if (messageContent && messageContent.trim().length > 0) {
+                    try {
+                        // Process message with AI
+                        const aiResult = await whatsappAI.processIncomingMessage(
+                            senderPhone,
+                            messageContent,
+                            msg.pushName || 'Customer'
+                        );
+
+                        if (aiResult && aiResult.shouldReply && aiResult.response) {
+                            // Add natural delay (2 seconds) to seem human-like
+                            setTimeout(async () => {
+                                try {
+                                    console.log(`🤖 Sending AI reply to ${senderPhone}`);
+                                    
+                                    // Send auto-reply via WhatsApp
+                                    const reply = await this.sendMessage(
+                                        instanceName,
+                                        senderPhone,
+                                        aiResult.response
+                                    );
+
+                                    // Log the AI reply in database
+                                    await pool.query(
+                                        `INSERT INTO wa_message_logs 
+                                         (instance_id, recipient_phone, recipient_name, message_content, 
+                                          message_type, status, whatsapp_message_id, sent_at, metadata)
+                                         VALUES ($1, $2, $3, $4, 'ai_auto_reply', 'sent', $5, CURRENT_TIMESTAMP, $6)`,
+                                        [
+                                            instanceId,
+                                            senderPhone,
+                                            msg.pushName || 'Unknown',
+                                            aiResult.response,
+                                            reply.messageId,
+                                            JSON.stringify({
+                                                intent: aiResult.intent,
+                                                automated: true,
+                                                timestamp: new Date().toISOString()
+                                            })
+                                        ]
+                                    );
+
+                                    console.log(`✅ AI auto-reply sent to ${senderPhone}`);
+                                } catch (replyError) {
+                                    console.error(`❌ Failed to send AI reply: ${replyError.message}`);
+                                }
+                            }, whatsappAI.responseDelay);
+                        }
+                    } catch (aiError) {
+                        console.error(`❌ AI processing error: ${aiError.message}`);
+                        // Continue normal flow even if AI fails
+                    }
+                }
             }
         } catch (err) {
             console.error('Error handling incoming messages:', err);

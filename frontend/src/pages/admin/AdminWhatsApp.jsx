@@ -13,17 +13,45 @@ export default function AdminWhatsApp() {
   const [qrCode, setQrCode] = useState(null);
   const [isConnecting, setIsConnecting] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [aiEnabled, setAiEnabled] = useState(true);
+  const [aiStatus, setAiStatus] = useState(null);
 
   useEffect(() => {
     fetchStatus();
     fetchLogs();
     fetchAnalytics();
     fetchUnreadCount();
+    fetchAIStatus();
     
     // Poll for unread count every 15 seconds
-    const interval = setInterval(fetchUnreadCount, 15000);
+    const interval = setInterval(() => {
+      fetchUnreadCount();
+      fetchAIStatus();
+    }, 15000);
     return () => clearInterval(interval);
   }, []);
+
+  const fetchAIStatus = async () => {
+    try {
+      const res = await api.get('/whatsapp/ai/status');
+      setAiStatus(res.data.aiStatus);
+      setAiEnabled(res.data.aiStatus?.enabled || false);
+    } catch (err) {
+      console.error('Failed to fetch AI status:', err);
+    }
+  };
+
+  const handleToggleAI = async () => {
+    try {
+      const newState = !aiEnabled;
+      await api.put('/whatsapp/ai/toggle', { enabled: newState });
+      setAiEnabled(newState);
+      toast.success(`AI Chatbot ${newState ? 'enabled' : 'disabled'}`);
+      fetchAIStatus();
+    } catch (err) {
+      toast.error('Failed to toggle AI chatbot');
+    }
+  };
 
   const fetchUnreadCount = async () => {
     try {
@@ -335,6 +363,80 @@ export default function AdminWhatsApp() {
                 </div>
                 <p style={{ fontSize: 12, color: '#9e9a94', marginTop: 12 }}>
                   Open WhatsApp → Settings → Linked Devices → Link a Device
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* AI Chatbot Status Card */}
+          <div style={cardStyle}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
+              <div>
+                <h2 style={{ fontSize: 18, fontWeight: 600, color: '#1a1a18', marginBottom: 8 }}>
+                  🤖 AI Chatbot (Auto-Reply)
+                </h2>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {aiEnabled ? (
+                    <>
+                      <CheckCircle size={20} style={{ color: '#22c55e' }} />
+                      <span style={{ color: '#22c55e', fontWeight: 600, fontSize: 14 }}>
+                        Enabled - Auto-replying to customers
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <XCircle size={20} style={{ color: '#ef4444' }} />
+                      <span style={{ color: '#ef4444', fontWeight: 600, fontSize: 14 }}>
+                        Disabled - Manual replies only
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <button
+                onClick={handleToggleAI}
+                style={{
+                  padding: '10px 20px',
+                  background: aiEnabled ? '#ef4444' : '#22c55e',
+                  color: '#fff',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: 11,
+                  fontWeight: 600,
+                  letterSpacing: '0.1em',
+                  textTransform: 'uppercase',
+                }}
+              >
+                {aiEnabled ? 'Disable AI' : 'Enable AI'}
+              </button>
+            </div>
+
+            <div style={{ 
+              background: aiEnabled ? '#f0fdf4' : '#fef2f2', 
+              border: `1px solid ${aiEnabled ? '#86efac' : '#fecaca'}`,
+              padding: '16px',
+              marginTop: 16,
+            }}>
+              <p style={{ fontSize: 13, color: aiEnabled ? '#166534' : '#991b1b', margin: '0 0 8px 0', fontWeight: 600 }}>
+                {aiEnabled ? '✨ AI is actively replying to customer messages' : '⚠️ Customers will not receive automatic replies'}
+              </p>
+              <p style={{ fontSize: 12, color: aiEnabled ? '#166534' : '#991b1b', margin: 0 }}>
+                {aiEnabled 
+                  ? 'AI automatically handles: Greetings, Order tracking, Product inquiries, Returns, Payments, Support'
+                  : 'Enable AI to automatically respond to customer queries with product info, order tracking, and support'}
+              </p>
+            </div>
+
+            {aiStatus && (
+              <div style={{ marginTop: 16, fontSize: 12, color: '#5a5750' }}>
+                <p style={{ margin: '4px 0' }}>
+                  <strong>AI Model:</strong> {aiStatus.hasGroqKey ? 'Groq Llama 3.3 70B ✅' : 'Fallback responses (Add GROQ_API_KEY) ⚠️'}
+                </p>
+                <p style={{ margin: '4px 0' }}>
+                  <strong>Response Delay:</strong> {aiStatus.responseDelay / 1000} seconds (natural timing)
+                </p>
+                <p style={{ margin: '4px 0' }}>
+                  <strong>Company:</strong> {aiStatus.companyName}
                 </p>
               </div>
             )}
