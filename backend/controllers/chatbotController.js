@@ -729,61 +729,71 @@ async function fetchUserAddresses(userId) {
  *      OR { needsAddressChoice, addresses, product }  — when we need the user to pick
  *      OR { needsAddress, product }                   — no addresses on file at all
  */
+/**
+ * Place a COD order on behalf of a logged-in user via AI.
+ * Mirrors the production placeOrder() flow exactly.
+ */
 async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQuery, qty = 1, size, addressId, addressOverride }) {
   if (!userId) {
     return { success: false, message: 'You need to be logged in to place an order. Please sign in first.' };
   }
 
   try {
-    // ── 1. Find product ───────────────────────────────────────────────────────
+    // ── 1. Always get fresh user data from DB (email, name, phone) ────────────
+    const userRow = await pool.query(
+      'SELECT id, name, email, phone FROM src_users WHERE id=$1',
+      [userId]
+    );
+    if (!userRow.rows.length) {
+      return { success: false, message: 'User account not found. Please log in again.' };
+    }
+    const freshUser = userRow.rows[0];
+    const resolvedEmail = freshUser.email || userEmail;
+    const resolvedName  = freshUser.name  || userName  || 'Customer';
+    const resolvedPhone = freshUser.phone || userPhone || '';
+
+    // ── 2. Find product ───────────────────────────────────────────────────────
     const products = await fetchSpecificProduct(productQuery);
     if (!products || products.length === 0) {
       return {
         success: false,
-        message: `I couldn't find a product matching "${productQuery}". Please browse our shop or try a different product name.`,
+        message: `I couldn't find a product matching "${productQuery}". Please try a different product name or browse our shop.`,
       };
     }
     const product = products[0];
+    console.log(`🛒 AI Order: found product "${product.name}" (id=${product.id}) for user ${userId}`);
 
-    // ── 2. Pick variant / size ────────────────────────────────────────────────
+    // ── 3. Pick variant / size ────────────────────────────────────────────────
     const variantRes = await pool.query(
-      `SELECT pv.id, pv.size, pv.stock, pv.price
-       FROM src_product_variants pv
-       WHERE pv.product_id = $1 AND pv.stock >= $2
-       ORDER BY pv.stock DESC LIMIT 1`,
+      `SELECT id, size, stock, price FROM src_product_variants
+       WHERE product_id=$1 AND stock>=$2
+       ORDER BY stock DESC LIMIT 1`,
       [product.id, qty]
     );
-
     let chosenVariant = null;
     if (size) {
       const sizeRes = await pool.query(
-        `SELECT pv.id, pv.size, pv.stock, pv.price
-         FROM src_product_variants pv
-         WHERE pv.product_id = $1 AND LOWER(pv.size) = LOWER($2) AND pv.stock >= $3
-         LIMIT 1`,
+        `SELECT id, size, stock, price FROM src_product_variants
+         WHERE product_id=$1 AND LOWER(size)=LOWER($2) AND stock>=$3 LIMIT 1`,
         [product.id, size, qty]
       );
       chosenVariant = sizeRes.rows[0] || null;
     }
     if (!chosenVariant) chosenVariant = variantRes.rows[0] || null;
 
-    // ── 3. Resolve delivery address ───────────────────────────────────────────
+    // ── 4. Resolve delivery address ───────────────────────────────────────────
     const userAddr = await fetchUserAddresses(userId);
     let addr = null;
 
     if (addressOverride && addressOverride.address) {
-      // Caller passed a fully-formed address object directly
       addr = addressOverride;
     } else if (addressId) {
-      // User picked a specific saved address by ID
       addr = userAddr.saved.find(a => String(a.id) === String(addressId)) || null;
       if (!addr) {
         return { success: false, message: 'That address was not found in your profile. Please choose again.' };
       }
     } else {
-      // No address specified yet — decide what to do
       if (userAddr.saved.length > 1) {
-        // Multiple saved addresses → ask user to choose
         return {
           success: false,
           needsAddressChoice: true,
@@ -792,15 +802,12 @@ async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQ
           message: `I found **${product.name}** (₹${product.final_price})! 🎉\n\nYou have ${userAddr.saved.length} saved addresses. Which one should I deliver to?`,
         };
       } else if (userAddr.saved.length === 1) {
-        // Exactly one saved address — use it directly (no need to ask)
         addr = userAddr.saved[0];
       } else if (userAddr.defaultAddr) {
         addr = userAddr.defaultAddr;
       } else if (userAddr.lastOrder) {
-        // Fall back to last order address
         addr = userAddr.lastOrder;
       } else {
-        // No address anywhere — ask the user to add one
         return {
           success: false,
           needsAddress: true,
@@ -810,46 +817,52 @@ async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQ
       }
     }
 
-    // ── 4. Build line items & totals ─────────────────────────────────────────
-    const mobile    = addr.mobile || addr.phone || userPhone || '';
-    const full_name = addr.full_name || addr.name || userName || 'Customer';
-    const itemPrice = chosenVariant?.price || product.final_price || product.price;
+    // ── 5. Compute totals ─────────────────────────────────────────────────────
+    const mobile       = addr.mobile || addr.phone || resolvedPhone || '';
+    const full_name    = addr.full_name || resolvedName;
+    const itemPrice    = Number(chosenVariant?.price || product.final_price || product.price);
+    const subtotal     = itemPrice * qty;
+    const total        = subtotal; // free delivery for AI orders
     const delivery_charge = 0;
-    const subtotal  = itemPrice * qty;
-    const total     = subtotal + delivery_charge;
 
-    // Build order items
     const items = [{
       product_id: product.id,
       variant_id: chosenVariant?.id || null,
-      title: product.name || product.title,
-      size: chosenVariant?.size || size || 'Free Size',
-      price: itemPrice,
-      quantity: qty,
-      image_url: product.image,
+      title:      product.name || product.title,
+      size:       chosenVariant?.size || size || 'Free Size',
+      price:      itemPrice,
+      quantity:   qty,
+      image_url:  product.image,
     }];
 
+    console.log(`🛒 AI Order: placing for user=${userId} product="${items[0].title}" total=₹${total} addr=${addr.city}`);
+
+    // ── 6. Run the transaction (mirrors placeOrder exactly) ───────────────────
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const orderId = generateOrderId();
 
       let order;
       for (let attempt = 0; attempt < 5; attempt++) {
-        const tryId = attempt === 0 ? orderId : generateOrderId();
+        const tryId = attempt === 0
+          ? 'SRC' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(4).toString('hex').toUpperCase()
+          : 'SRC' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(4).toString('hex').toUpperCase();
         try {
           const orderResult = await client.query(
-            `INSERT INTO src_orders (order_id, user_id, subtotal, discount_amount, total, coupon_code,
-              free_delivery_applied, delivery_charge,
-              payment_method, payment_status,
-              full_name, mobile, email, address, city, state, pincode, landmark, notes, status)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
-             RETURNING *`,
+            `INSERT INTO src_orders (
+               order_id, user_id, subtotal, discount_amount, total, coupon_code,
+               free_delivery_applied, delivery_charge,
+               payment_method, payment_status,
+               full_name, mobile, email,
+               address, city, state, pincode, landmark, notes, status
+             ) VALUES (
+               $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20
+             ) RETURNING *`,
             [
               tryId, userId, subtotal, 0, total, null,
               false, delivery_charge,
               'cod', 'pending',
-              full_name, mobile, userEmail,
+              full_name, mobile, resolvedEmail,
               addr.address, addr.city, addr.state, addr.pincode,
               addr.landmark || null,
               'Placed via NOREN AI Assistant',
@@ -857,21 +870,29 @@ async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQ
             ]
           );
           order = orderResult.rows[0];
+          console.log(`✅ AI Order inserted: order_id=${order.order_id}  db_id=${order.id}`);
           break;
         } catch (insertErr) {
-          if (insertErr.code === '23505' && attempt < 4) continue;
+          if (insertErr.code === '23505' && attempt < 4) {
+            console.warn(`⚠️  AI Order id collision attempt ${attempt + 1}, retrying...`);
+            continue;
+          }
           throw insertErr;
         }
       }
 
-      // Insert order items
+      if (!order) throw new Error('Order could not be created after 5 attempts');
+
+      // Insert order items (using order.id — the integer PK — as FK, same as placeOrder)
       for (const item of items) {
         await client.query(
-          `INSERT INTO src_order_items (order_id, product_id, variant_id, title, size, price, quantity, image_url)
+          `INSERT INTO src_order_items
+             (order_id, product_id, variant_id, title, size, price, quantity, image_url)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [order.id, item.product_id, item.variant_id, item.title, item.size, item.price, item.quantity, item.image_url]
+          [order.id, item.product_id, item.variant_id,
+           item.title, item.size, item.price, item.quantity, item.image_url]
         );
-        // Reduce stock if variant exists
+        // Reduce variant stock
         if (item.variant_id) {
           await client.query(
             'UPDATE src_product_variants SET stock=stock-$1 WHERE id=$2 AND stock>=$1',
@@ -880,65 +901,87 @@ async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQ
         }
       }
 
-      // Add notification
+      // Notification
       await client.query(
         `INSERT INTO src_notifications (user_id, message, type)
          VALUES ($1,$2,'order') ON CONFLICT DO NOTHING`,
-        [userId, `Order #${order.order_id} placed by AI! Total: ₹${total}`]
+        [userId, `Order #${order.order_id} placed by NOREN AI! Total: ₹${total}`]
       );
 
       await client.query('COMMIT');
+      console.log(`✅ AI Order committed: #${order.order_id} ₹${total} → ${resolvedEmail}`);
 
-      // Send order confirmation email (non-blocking)
-      sendAIOrderConfirmationEmail(userEmail, userName, order.order_id, total, items, {
-        address: addr.address,
-        city: addr.city,
-        state: addr.state,
-        pincode: addr.pincode,
-      }).catch(() => {});
+      // ── 7. Post-commit (all non-blocking, never affect order result) ──────
+      // Confirmation email — use the same sendOrderEmail the real flow uses
+      try {
+        const { sendOrderEmail } = require('./authController');
+        sendOrderEmail(resolvedEmail, resolvedName, order.order_id, total, items)
+          .then(() => console.log(`📧 AI Order email sent to ${resolvedEmail}`))
+          .catch(e => console.error(`📧 AI Order email error: ${e.message}`));
+      } catch (emailImportErr) {
+        // fallback
+        sendAIOrderConfirmationEmail(resolvedEmail, resolvedName, order.order_id, total, items, {
+          address: addr.address, city: addr.city, state: addr.state, pincode: addr.pincode,
+        }).catch(() => {});
+      }
 
-      // Log to monitor (non-blocking)
+      // Auto-generate invoice (same as real COD orders, 3s delay for DB trigger)
+      setTimeout(async () => {
+        try {
+          const { generateAndSaveInvoice } = require('./invoiceController');
+          const { sendInvoiceAutomatically } = require('../services/automaticInvoiceDelivery');
+          const inv = await generateAndSaveInvoice(order.id);
+          if (inv?.id) {
+            await sendInvoiceAutomatically(inv.id);
+            console.log(`🧾 AI Order invoice generated and sent for #${order.order_id}`);
+          }
+        } catch (_) {}
+      }, 3000);
+
+      // Monitor
       try {
         const mon = require('../monitor');
         mon.recordActivity({
-          type: 'order',
-          label: 'AI Order Placed',
+          type:   'order',
+          label:  'AI Order Placed',
           detail: `#${order.order_id} · ₹${total} · ${full_name} (via chatbot)`,
-          level: 'success',
-          meta: { orderId: order.order_id, total, userId },
+          level:  'success',
+          meta:   { orderId: order.order_id, total, userId },
         });
       } catch (_) {}
 
       return {
-        success: true,
-        orderId: order.order_id,
+        success:  true,
+        orderId:  order.order_id,
         order: {
           order_id: order.order_id,
-          status: order.status,
+          status:   order.status,
           total,
           items: items.map(i => ({
-            title: i.title,
-            size: i.size,
-            quantity: i.quantity,
-            price: i.price,
+            title:      i.title,
+            size:       i.size,
+            quantity:   i.quantity,
+            price:      i.price,
             line_total: i.price * i.quantity,
-            image: i.image_url,
+            image:      i.image_url,
           })),
-          address: `${addr.address}, ${addr.city}, ${addr.state} – ${addr.pincode}`,
-          payment: 'Cash on Delivery (COD)',
+          address:  `${addr.address}, ${addr.city}, ${addr.state} – ${addr.pincode}`,
+          payment:  'Cash on Delivery (COD)',
           customer: full_name,
         },
-        message: `🎉 Order placed successfully!\n\nOrder ID: **${order.order_id}**\nProduct: ${product.name}\nTotal: ₹${total}\nPayment: Cash on Delivery\nDelivery to: ${addr.city}, ${addr.state}\n\nA confirmation email has been sent to ${userEmail}. You can track your order anytime!`,
+        message: `🎉 Order placed successfully!\n\nOrder ID: **${order.order_id}**\nProduct: ${items[0].title}\nTotal: ₹${total}\nPayment: Cash on Delivery\nDelivery to: ${addr.city}, ${addr.state} – ${addr.pincode}\n\nConfirmation email sent to ${resolvedEmail} ✉️`,
       };
-    } catch (err) {
+
+    } catch (txErr) {
       await client.query('ROLLBACK');
-      console.error('AI order placement error:', err.message);
-      return { success: false, message: 'Failed to place order: ' + err.message };
+      console.error(`❌ AI Order transaction failed: ${txErr.message}`);
+      return { success: false, message: `Order failed: ${txErr.message}` };
     } finally {
       client.release();
     }
+
   } catch (err) {
-    console.error('placeOrderByAI error:', err.message);
+    console.error(`❌ placeOrderByAI error: ${err.message}`);
     return { success: false, message: 'Something went wrong while placing your order. Please try again.' };
   }
 }
