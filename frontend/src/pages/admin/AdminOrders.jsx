@@ -204,6 +204,9 @@ export default function AdminOrders() {
                         {o.payment_method && (
                           <Badge label={o.payment_method === 'cod' ? 'COD' : o.payment_method} bg="#f5f0e8" color="#5a5750" />
                         )}
+                        {o.placed_by_ai && (
+                          <Badge label="🤖 AI" bg="#dcfce7" color="#166534" />
+                        )}
                       </div>
                       <div style={{ fontSize: 12, color: '#6b7280', display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                         <span>👤 {o.full_name}</span>
@@ -224,6 +227,18 @@ export default function AdminOrders() {
                   {/* ── Expanded detail panel ── */}
                   {isOpen && (
                     <div style={{ borderTop: '1px solid #f3f4f6', padding: '20px 18px', display: 'flex', flexDirection: 'column', gap: 20 }}>
+
+                      {/* ── AI Order Indicator ── */}
+                      {o.placed_by_ai && (
+                        <div style={{ background: 'linear-gradient(135deg, #dcfce7, #bbf7d0)', border: '2px solid #22c55e', borderRadius: 12, padding: '14px 20px', display: 'flex', alignItems: 'center', gap: 12 }}>
+                          <span style={{ fontSize: 24 }}>🤖</span>
+                          <div style={{ flex: 1 }}>
+                            <p style={{ fontSize: 13, fontWeight: 700, color: '#166534', margin: 0, marginBottom: 4, letterSpacing: '0.03em' }}>AI-PLACED ORDER</p>
+                            <p style={{ fontSize: 12, color: '#15803d', margin: 0, lineHeight: 1.5 }}>This order was placed automatically by NOREN AI Assistant on behalf of the customer.</p>
+                          </div>
+                        </div>
+                      )}
+
 
                       {/* Row: Customer + Payment side by side */}
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>

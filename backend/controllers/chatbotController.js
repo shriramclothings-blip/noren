@@ -854,9 +854,9 @@ async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQ
                free_delivery_applied, delivery_charge,
                payment_method, payment_status,
                full_name, mobile, email,
-               address, city, state, pincode, landmark, notes, status
+               address, city, state, pincode, landmark, notes, status, placed_by_ai
              ) VALUES (
-               $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20
+               $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21
              ) RETURNING *`,
             [
               tryId, userId, subtotal, 0, total, null,
@@ -867,6 +867,7 @@ async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQ
               addr.landmark || null,
               'Placed via NOREN AI Assistant',
               'confirmed',
+              true,  // ✅ Placed by AI flag
             ]
           );
           order = orderResult.rows[0];

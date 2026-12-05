@@ -228,6 +228,7 @@ export default function FulfillmentOrderDetail() {
         <Badge label={o.status} color="#38bdf8" />
         <Badge label={o.payment_method.toUpperCase()} color="#c9a96e" />
         <Badge label={o.payment_status} color={o.payment_status === 'paid' ? '#22c55e' : o.payment_status === 'partial' ? '#38bdf8' : '#f59e0b'} />
+        {o.placed_by_ai && <Badge label="🤖 AI" color="#22c55e" />}
         <button onClick={load} style={iconBtn('#475569')}><RefreshCw size={15} /></button>
       </div>
 
