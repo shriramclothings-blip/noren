@@ -3,8 +3,15 @@
 const { pool } = require('../config/db');
 const { sendMail } = require('../services/mailService');
 const https = require('https');
+const crypto = require('crypto');
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
+
+// ── Generate a unique order ID (same format as orderController) ───────────────
+const generateOrderId = () =>
+  'SRC' +
+  Date.now().toString(36).toUpperCase() +
+  crypto.randomBytes(4).toString('hex').toUpperCase();
 
 // Helper: call Groq AI (Llama 3.1 70B)
 async function callGroq(prompt, temperature = 0.7, maxTokens = 1024) {
@@ -635,6 +642,354 @@ function generateProductCatalogHTML(products, customerEmail, customerName, isSpe
   `;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// AI ORDER PLACEMENT — COD orders placed by the AI on behalf of a logged-in user
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Fetch the user's saved addresses from their profile + last order address.
+ */
+async function fetchUserAddresses(userId) {
+  try {
+    // Try user profile address fields first
+    const profileRes = await pool.query(
+      `SELECT address, city, state, pincode, phone, name FROM src_users WHERE id=$1`,
+      [userId]
+    );
+    const profile = profileRes.rows[0];
+
+    // Also get last used address from most recent order
+    const lastOrderRes = await pool.query(
+      `SELECT full_name, mobile, address, city, state, pincode, landmark
+       FROM src_orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1`,
+      [userId]
+    );
+    const lastOrder = lastOrderRes.rows[0];
+
+    return {
+      profile: profile || null,
+      lastOrder: lastOrder || null,
+    };
+  } catch (err) {
+    console.error('fetchUserAddresses error:', err.message);
+    return { profile: null, lastOrder: null };
+  }
+}
+
+/**
+ * Place a COD order on behalf of a logged-in user via AI.
+ * productQuery: free-text product name/id the user wants to order
+ * qty: quantity (default 1)
+ * Returns { success, orderId, message, order }
+ */
+async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQuery, qty = 1, size, addressOverride }) {
+  if (!userId) {
+    return { success: false, message: 'You need to be logged in to place an order. Please sign in first.' };
+  }
+
+  try {
+    // Find the product
+    const products = await fetchSpecificProduct(productQuery);
+    if (!products || products.length === 0) {
+      return {
+        success: false,
+        message: `I couldn't find a product matching "${productQuery}". Please browse our shop or try a different product name.`,
+      };
+    }
+    const product = products[0];
+
+    // Check stock — look for available variants
+    const variantRes = await pool.query(
+      `SELECT pv.id, pv.size, pv.stock, pv.price
+       FROM src_product_variants pv
+       WHERE pv.product_id = $1 AND pv.stock >= $2
+       ORDER BY pv.stock DESC
+       LIMIT 1`,
+      [product.id, qty]
+    );
+
+    // If specific size requested, search for that size
+    let chosenVariant = null;
+    if (size) {
+      const sizeRes = await pool.query(
+        `SELECT pv.id, pv.size, pv.stock, pv.price
+         FROM src_product_variants pv
+         WHERE pv.product_id = $1 AND LOWER(pv.size) = LOWER($2) AND pv.stock >= $3
+         LIMIT 1`,
+        [product.id, size, qty]
+      );
+      chosenVariant = sizeRes.rows[0] || null;
+    }
+    if (!chosenVariant) {
+      chosenVariant = variantRes.rows[0] || null;
+    }
+
+    // Resolve address
+    const userAddr = await fetchUserAddresses(userId);
+    const addr = addressOverride || userAddr.lastOrder || userAddr.profile;
+
+    if (!addr || !addr.address || !addr.city || !addr.state || !addr.pincode) {
+      return {
+        success: false,
+        needsAddress: true,
+        message: `I found "${product.name}" (₹${product.final_price})! To place your order, I need your delivery address. Please provide: Street Address, City, State, Pincode, and Mobile Number.`,
+        product,
+      };
+    }
+
+    const mobile = addr.mobile || addr.phone || userPhone || '';
+    const full_name = addr.full_name || addr.name || userName || 'Customer';
+    const itemPrice = chosenVariant?.price || product.final_price || product.price;
+    const delivery_charge = 0; // Free delivery by default for AI orders
+    const subtotal = itemPrice * qty;
+    const total = subtotal + delivery_charge;
+
+    // Build order items
+    const items = [{
+      product_id: product.id,
+      variant_id: chosenVariant?.id || null,
+      title: product.name || product.title,
+      size: chosenVariant?.size || size || 'Free Size',
+      price: itemPrice,
+      quantity: qty,
+      image_url: product.image,
+    }];
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const orderId = generateOrderId();
+
+      let order;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const tryId = attempt === 0 ? orderId : generateOrderId();
+        try {
+          const orderResult = await client.query(
+            `INSERT INTO src_orders (order_id, user_id, subtotal, discount_amount, total, coupon_code,
+              free_delivery_applied, delivery_charge,
+              payment_method, payment_status,
+              full_name, mobile, email, address, city, state, pincode, landmark, notes, status)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+             RETURNING *`,
+            [
+              tryId, userId, subtotal, 0, total, null,
+              false, delivery_charge,
+              'cod', 'pending',
+              full_name, mobile, userEmail,
+              addr.address, addr.city, addr.state, addr.pincode,
+              addr.landmark || null,
+              'Placed via NOREN AI Assistant',
+              'confirmed',
+            ]
+          );
+          order = orderResult.rows[0];
+          break;
+        } catch (insertErr) {
+          if (insertErr.code === '23505' && attempt < 4) continue;
+          throw insertErr;
+        }
+      }
+
+      // Insert order items
+      for (const item of items) {
+        await client.query(
+          `INSERT INTO src_order_items (order_id, product_id, variant_id, title, size, price, quantity, image_url)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [order.id, item.product_id, item.variant_id, item.title, item.size, item.price, item.quantity, item.image_url]
+        );
+        // Reduce stock if variant exists
+        if (item.variant_id) {
+          await client.query(
+            'UPDATE src_product_variants SET stock=stock-$1 WHERE id=$2 AND stock>=$1',
+            [item.quantity, item.variant_id]
+          );
+        }
+      }
+
+      // Add notification
+      await client.query(
+        `INSERT INTO src_notifications (user_id, message, type)
+         VALUES ($1,$2,'order') ON CONFLICT DO NOTHING`,
+        [userId, `Order #${order.order_id} placed by AI! Total: ₹${total}`]
+      );
+
+      await client.query('COMMIT');
+
+      // Send order confirmation email (non-blocking)
+      sendAIOrderConfirmationEmail(userEmail, userName, order.order_id, total, items, {
+        address: addr.address,
+        city: addr.city,
+        state: addr.state,
+        pincode: addr.pincode,
+      }).catch(() => {});
+
+      // Log to monitor (non-blocking)
+      try {
+        const mon = require('../monitor');
+        mon.recordActivity({
+          type: 'order',
+          label: 'AI Order Placed',
+          detail: `#${order.order_id} · ₹${total} · ${full_name} (via chatbot)`,
+          level: 'success',
+          meta: { orderId: order.order_id, total, userId },
+        });
+      } catch (_) {}
+
+      return {
+        success: true,
+        orderId: order.order_id,
+        order: {
+          order_id: order.order_id,
+          status: order.status,
+          total,
+          items: items.map(i => ({
+            title: i.title,
+            size: i.size,
+            quantity: i.quantity,
+            price: i.price,
+            line_total: i.price * i.quantity,
+            image: i.image_url,
+          })),
+          address: `${addr.address}, ${addr.city}, ${addr.state} – ${addr.pincode}`,
+          payment: 'Cash on Delivery (COD)',
+          customer: full_name,
+        },
+        message: `🎉 Order placed successfully!\n\nOrder ID: **${order.order_id}**\nProduct: ${product.name}\nTotal: ₹${total}\nPayment: Cash on Delivery\nDelivery to: ${addr.city}, ${addr.state}\n\nA confirmation email has been sent to ${userEmail}. You can track your order anytime!`,
+      };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      console.error('AI order placement error:', err.message);
+      return { success: false, message: 'Failed to place order: ' + err.message };
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    console.error('placeOrderByAI error:', err.message);
+    return { success: false, message: 'Something went wrong while placing your order. Please try again.' };
+  }
+}
+
+// ── AI Order Confirmation Email ────────────────────────────────────────────────
+async function sendAIOrderConfirmationEmail(to, name, orderId, total, items, address) {
+  const SITE = process.env.FRONTEND_URL?.split(',')[0]?.trim() || 'https://www.norenfastion.shop';
+  const year = new Date().getFullYear();
+  const itemRows = items.map(i => `
+    <tr>
+      <td style="padding:12px 16px;border-bottom:1px solid #e6e0d8;font-size:13px;color:#2c2c29;vertical-align:middle;">
+        ${i.image_url ? `<img src="${i.image_url}" style="width:48px;height:48px;object-fit:cover;border-radius:4px;float:left;margin-right:12px;" />` : ''}
+        ${i.title} <span style="color:#9e9a94;font-size:11px;">(${i.size})</span>
+      </td>
+      <td style="padding:12px 16px;border-bottom:1px solid #e6e0d8;text-align:center;color:#5a5750;font-size:13px;">×${i.quantity}</td>
+      <td style="padding:12px 16px;border-bottom:1px solid #e6e0d8;text-align:right;font-size:13px;color:#1a1a18;font-weight:600;">₹${(i.price * i.quantity).toLocaleString('en-IN')}</td>
+    </tr>`).join('');
+
+  const html = `<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Order Confirmed – NOREN</title></head>
+<body style="margin:0;padding:0;background:#f5f0e8;font-family:'Inter',Arial,sans-serif;">
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#f5f0e8;padding:40px 16px;">
+<tr><td align="center">
+<table width="100%" style="max-width:580px;" cellpadding="0" cellspacing="0">
+
+  <!-- HEADER -->
+  <tr><td style="background:#1a1a18;padding:36px 48px;text-align:center;">
+    <div style="position:relative;">
+      <div style="height:3px;background:linear-gradient(90deg,transparent,#c9a96e,transparent);margin-bottom:20px;"></div>
+      <div style="font-family:Georgia,serif;font-size:28px;font-weight:600;letter-spacing:0.38em;color:#faf9f7;text-transform:uppercase;">NOREN</div>
+      <div style="font-size:9px;letter-spacing:0.28em;color:#5a5750;margin-top:4px;text-transform:uppercase;">Fashion House</div>
+    </div>
+  </td></tr>
+
+  <!-- GOLD BAND -->
+  <tr><td style="background:linear-gradient(90deg,#c9a96e,#e8d5a8,#c9a96e);padding:3px 0;"></td></tr>
+
+  <!-- BODY -->
+  <tr><td style="background:#faf9f7;padding:48px 48px 36px;border:1px solid #e6e0d8;border-top:none;">
+
+    <p style="font-size:10px;font-weight:700;letter-spacing:0.22em;text-transform:uppercase;color:#c9a96e;margin:0 0 20px;">✓ Order Confirmed — Placed by AI</p>
+    <h1 style="font-family:Georgia,serif;font-size:26px;font-weight:600;color:#1a1a18;margin:0 0 16px;">Hi ${name || 'Valued Customer'},</h1>
+    <p style="font-size:15px;color:#5a5750;line-height:1.85;margin:0 0 24px;">
+      Your order has been confirmed and placed by NOREN AI Assistant on your behalf. Here are your order details:
+    </p>
+
+    <!-- Order Reference -->
+    <div style="background:#f5f0e8;border-left:3px solid #c9a96e;padding:16px 20px;margin-bottom:28px;">
+      <p style="font-size:11px;text-transform:uppercase;letter-spacing:0.14em;color:#9e9a94;margin:0 0 6px;">Order Reference</p>
+      <p style="font-family:Georgia,serif;font-size:20px;font-weight:700;color:#1a1a18;margin:0;letter-spacing:0.08em;">#${orderId}</p>
+    </div>
+
+    <!-- Items Table -->
+    <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
+      <thead>
+        <tr style="background:#f5f0e8;">
+          <th style="padding:10px 16px;text-align:left;font-size:10px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#5a5750;">Item</th>
+          <th style="padding:10px 16px;text-align:center;font-size:10px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#5a5750;">Qty</th>
+          <th style="padding:10px 16px;text-align:right;font-size:10px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#5a5750;">Price</th>
+        </tr>
+      </thead>
+      <tbody>${itemRows}</tbody>
+    </table>
+
+    <!-- Total -->
+    <div style="background:#1a1a18;padding:16px 20px;margin-bottom:24px;display:flex;justify-content:space-between;align-items:center;">
+      <span style="font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:#9e9a94;">Total Amount</span>
+      <span style="font-size:22px;font-weight:700;color:#c9a96e;font-family:Georgia,serif;">₹${Number(total).toLocaleString('en-IN')}</span>
+    </div>
+
+    <!-- Order Info -->
+    <table style="width:100%;font-size:13px;border-collapse:collapse;margin-bottom:28px;background:#f5f0e8;padding:20px;">
+      <tr style="background:#f5f0e8;"><td colspan="2" style="padding:16px 20px;">
+        <table style="width:100%;">
+          <tr>
+            <td style="color:#9e9a94;padding:5px 0;width:40%;vertical-align:top;">Payment Method</td>
+            <td style="color:#1a1a18;font-weight:600;padding:5px 0;">Cash on Delivery (COD)</td>
+          </tr>
+          <tr>
+            <td style="color:#9e9a94;padding:5px 0;vertical-align:top;">Delivery Address</td>
+            <td style="color:#1a1a18;font-weight:500;padding:5px 0;">${address ? `${address.address}, ${address.city}, ${address.state} – ${address.pincode}` : 'As per saved address'}</td>
+          </tr>
+          <tr>
+            <td style="color:#9e9a94;padding:5px 0;vertical-align:top;">Placed By</td>
+            <td style="color:#c9a96e;font-weight:600;padding:5px 0;">NOREN AI Assistant ✨</td>
+          </tr>
+        </table>
+      </td></tr>
+    </table>
+
+    <!-- CTA -->
+    <table cellpadding="0" cellspacing="0" style="margin-bottom:24px;">
+      <tr>
+        <td style="background:#1a1a18;padding:14px 36px;">
+          <a href="${SITE}/orders" style="font-size:11px;font-weight:700;letter-spacing:0.2em;text-transform:uppercase;color:#faf9f7;text-decoration:none;">Track Your Order →</a>
+        </td>
+      </tr>
+    </table>
+
+    <p style="font-size:14px;color:#5a5750;line-height:1.85;margin:0;font-style:italic;">
+      Thank you for shopping with NOREN. We're preparing your order with care. 🤍
+    </p>
+
+  </td></tr>
+
+  <!-- FOOTER -->
+  <tr><td style="background:#1a1a18;padding:28px 48px;text-align:center;">
+    <p style="font-family:Georgia,serif;font-size:13px;color:#c9a96e;letter-spacing:0.18em;margin:0 0 12px;font-style:italic;">Timeless By Design.</p>
+    <p style="font-size:11px;color:#3d3d39;letter-spacing:0.06em;margin:0 0 8px;">© ${year} NOREN. All Rights Reserved.</p>
+    <p style="font-size:11px;color:#3d3d39;margin:0;">Questions? <a href="mailto:supportnoren1@gmail.com" style="color:#5a5750;text-decoration:none;">supportnoren1@gmail.com</a></p>
+  </td></tr>
+
+</table>
+</td></tr>
+</table>
+</body></html>`;
+
+  return sendMail(to, `Order Confirmed #${orderId} – NOREN AI`, html);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PRODUCT CATALOG EMAIL
+// ─────────────────────────────────────────────────────────────────────────────
+
 // Helper: Send product catalog or specific product email
 async function sendProductCatalogEmail(customerEmail, customerName, isSpecificProduct = false, productQuery = '') {
   try {
@@ -757,8 +1112,12 @@ const chat = async (req, res) => {
     
     // Detect intent from message - IMPROVED SMART DETECTION
     const isOrderQuery = /order|track|status|delivery|shipped|delivered|order\s*id|#src/i.test(userMessage);
+
+    // Detect PLACE ORDER intent — user wants to BUY/ORDER a specific product
+    const isPlaceOrderIntent = /\b(place\s+order|buy\s+now|order\s+now|i\s+want\s+to\s+buy|purchase\s+now|add\s+to\s+cart.*order|order\s+for\s+me|place.*order.*for|buy\s+.*for\s+me|i\s+want\s+to\s+order|order\s+this|get\s+this\s+delivered|order.*product|purchase.*product)\b/i.test(userMessage);
     
-    // Detect email request - ENHANCED FEATURE
+    // Detect email request - ENHANCED FEATURE  
+    // Auto-use user's login email if available, otherwise ask
     const isEmailRequest = /send\s+.*email|email\s+.*products|email\s+.*catalog|email\s+.*details|products\s+.*email|catalog\s+.*email|send.*all.*products|email.*all.*items|mail.*products|email.*about|email.*me.*about/i.test(userMessage);
     
     // Detect specific product email request
@@ -775,19 +1134,112 @@ const chat = async (req, res) => {
     
     // Check if message contains an order ID (format: SRC followed by alphanumeric)
     const orderIdMatch = userMessage.match(/SRC[A-Z0-9]+/i);
+
+    // ── HANDLE AI PLACE ORDER INTENT ─────────────────────────────────────────
+    if (isPlaceOrderIntent && !isOrderQuery) {
+      const userId = user_context.user_id || null;
+      const userEmail = user_context.email || null;
+      const userName = user_context.user_name || 'Customer';
+      const userPhone = user_context.phone || '';
+
+      if (!userId || !userEmail) {
+        return res.json({
+          response: `To place an order via AI, you need to be logged in first. Please sign in to your NOREN account and I'll place the order for you instantly! 🔐\n\nOnce logged in, just tell me: "Order [product name] for me" and I'll handle the rest.`,
+          context: { type: 'login_required', data: { action: 'place_order' } },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      // Extract product name from message
+      const productPatterns = [
+        /order\s+(?:for\s+me\s+)?(.+?)(?:\s+for\s+me)?$/i,
+        /buy\s+(?:now\s+)?(.+?)(?:\s+now)?$/i,
+        /purchase\s+(?:now\s+)?(.+?)(?:\s+now)?$/i,
+        /place\s+order\s+(?:for\s+)?(.+?)$/i,
+        /i\s+want\s+to\s+(?:buy|order)\s+(.+?)$/i,
+        /order\s+this\s+(.+?)$/i,
+        /get\s+this\s+delivered[:\s]+(.+?)$/i,
+      ];
+
+      let productQuery = '';
+      for (const pattern of productPatterns) {
+        const match = userMessage.match(pattern);
+        if (match?.[1]) {
+          productQuery = match[1].replace(/\s+/g, ' ').trim();
+          break;
+        }
+      }
+
+      // Extract size hint from message
+      const sizeMatch = userMessage.match(/\b(size\s*)?([XxSsLlMm]{1,3}|[0-9]{1,3}(?:\s*cm)?)\b/);
+      const sizeHint = sizeMatch?.[2] || null;
+
+      if (!productQuery || productQuery.length < 2) {
+        return res.json({
+          response: `I'd be happy to place an order for you! 🛍️\n\nPlease tell me which product you want to order. For example:\n• "Order Blue Kurti for me"\n• "Place order for Silk Saree"\n• "Buy Cotton Shirt now"`,
+          context: { type: 'order_intent', data: { awaiting_product: true } },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      console.log(`🛒 AI placing order: "${productQuery}" for user ${userId} (${userEmail})`);
+
+      const orderResult = await placeOrderByAI({
+        userId,
+        userEmail,
+        userName,
+        userPhone,
+        productQuery,
+        qty: 1,
+        size: sizeHint,
+      });
+
+      if (orderResult.needsAddress) {
+        return res.json({
+          response: orderResult.message,
+          context: {
+            type: 'address_required',
+            data: {
+              product: orderResult.product,
+              productQuery,
+              awaiting_address: true,
+            },
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      if (orderResult.success) {
+        return res.json({
+          response: orderResult.message,
+          context: {
+            type: 'order_placed',
+            data: orderResult.order,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      } else {
+        return res.json({
+          response: orderResult.message + '\n\nYou can also place the order directly at www.norenfastion.shop',
+          context: { type: 'order_error', data: { productQuery } },
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
     
     // Handle email request - ENHANCED FEATURE
     if (isEmailRequest) {
       console.log('🔍 Email request detected:', userMessage);
       
-      // Extract email from message or ask for it
+      // Auto-use user's login email if available, otherwise extract from message
       const emailMatch = userMessage.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+      const autoEmail = user_context.email || null;  // From logged-in user
+      const resolvedEmail = emailMatch ? emailMatch[0] : autoEmail;
       
-      if (emailMatch) {
-        const customerEmail = emailMatch[0];
+      if (resolvedEmail) {
+        const customerEmail = resolvedEmail;
         const customerName = user_context.user_name || 'Valued Customer';
-        
-        // Check if this is a specific product request
+        const autoUsedEmail = !emailMatch && autoEmail; // flag to tell AI we auto-detected the email
         if (isSpecificProductEmailRequest) {
           // Extract product name/query from message
           let productQuery = '';
@@ -879,13 +1331,11 @@ const chat = async (req, res) => {
           });
         }
       } else {
-        // Ask for email address
-        const storeInfo = await getStoreInfo();
-        
+        // No email in message AND no login email — ask for it
         // Check if they mentioned a specific product but no email
         if (isSpecificProductEmailRequest) {
           return res.json({
-            response: `I'd be happy to email you detailed information about that product! 📧\n\nPlease provide your email address and I'll send the details right away. For example: "Send details about [product name] to john@example.com"`,
+            response: `I'd be happy to email you detailed information about that product! 📧\n\nPlease provide your email address and I'll send the details right away. For example: "Send details about [product name] to john@example.com"\n\nOr sign in to your NOREN account and I'll use your registered email automatically!`,
             context: { 
               type: 'specific_product_email_request', 
               data: { 
@@ -898,7 +1348,7 @@ const chat = async (req, res) => {
         }
         
         return res.json({
-          response: `I'd be happy to email you our complete product catalog with ${storeInfo.total_products}+ items including detailed photos, pricing, and descriptions! 📧\n\nPlease provide your email address and I'll send it right away. For example, just say: "Send catalog to john@example.com"`,
+          response: `I'd be happy to email you our complete product catalog with ${storeInfo.total_products}+ items including detailed photos, pricing, and descriptions! 📧\n\nPlease provide your email address and I'll send it right away. For example, just say: "Send catalog to john@example.com"\n\nOr sign in to your NOREN account and I'll use your registered email automatically!`,
           context: { 
             type: 'email_request', 
             data: { 
@@ -999,27 +1449,38 @@ const chat = async (req, res) => {
     ).join('\n');
     
     // Build AI prompt - CONTEXT-AWARE MODE
-    const systemPrompt = `You are NOREN's AI Customer Support Assistant.
+    const isLoggedIn = !!(user_context.user_id && user_context.email);
+    const systemPrompt = `You are NOREN's AI Customer Support Assistant — a highly capable, friendly and knowledgeable fashion assistant.
 
 USER CONTEXT:
 - Customer Name: ${user_context.user_name || 'Valued Customer'}
-- Customer Email: ${user_context.email || 'Not provided'}
+- Customer Email: ${user_context.email || 'Not logged in'}
 - User ID: ${user_context.user_id || 'Guest'}
+- Logged In: ${isLoggedIn ? 'YES ✓' : 'NO (Guest)'}
+- Phone: ${user_context.phone || 'Not available'}
 
 CRITICAL RULES:
 1. ONLY use real database information provided below
 2. If customer asks about PRODUCTS → Show product cards with photos
 3. If customer asks about POLICIES/HELP (shipping, returns, payment, etc.) → Answer directly WITHOUT showing products
-4. If customer asks for EMAIL CATALOG → Ask for their email address and offer to send complete catalog
+4. If customer asks for EMAIL CATALOG → Use their login email automatically if logged in, otherwise ask for email
 5. Use EXACT prices from database (₹ symbol)
 6. Address the customer by name when appropriate
-7. Be helpful and context-aware
+7. Be helpful, warm, and context-aware
 8. If ORDER NOT FOUND → Be empathetic, provide helpful next steps, and offer alternatives
 
-EMAIL CATALOG FEATURE:
-- When customer asks to "email products", "send catalog", or similar requests
-- Respond: "I can email you our complete product catalog! Please provide your email address."
-- Example: "Send all products to john@example.com" or "Email catalog to me at jane@gmail.com"
+EMAIL CAPABILITY (FULL ACCESS):
+- Logged-in users: I automatically use their account email (${user_context.email || 'no email on file'}) — no need to ask
+- Guest users: Ask them to provide email or sign in
+- I can email: Full product catalog, specific product details, order confirmation
+- Example response when logged in: "I've sent the complete catalog to your email ${user_context.email || '(login email)'}!"
+
+AI ORDER PLACEMENT CAPABILITY:
+- Logged-in users can say "Order [product] for me" / "Buy [product] now" / "Place order for [product]"
+- I will place a COD (Cash on Delivery) order using their saved address
+- I send confirmation email automatically to their account email
+- I notify: "I've placed your order! Order ID: #XXXXX — Confirmation sent to ${user_context.email || 'your email'}"
+- If no saved address: Ask user to provide delivery address
 
 SPECIAL HANDLING FOR ORDER NOT FOUND:
 - Acknowledge their frustration professionally
@@ -1032,10 +1493,14 @@ STORE INFORMATION:
 - Website: www.norenfastion.shop
 - Total Products: ${storeInfo.total_products}
 - Categories: ${storeInfo.categories.join(', ')}
-- Support: support@norenfastion.shop
+- Support: support@norenfastion.shop | supportnoren1@gmail.com
+- Returns: 7-day return policy on most products
+- Delivery: 3-7 business days (Pan India)
+- Payment: COD, Online Payment (Paytm)
 
 CUSTOMER QUESTION TYPE:
-${isEmailRequest ? '📧 EMAIL CATALOG REQUEST - Guide them to provide email address' : 
+${isPlaceOrderIntent ? '🛒 PLACE ORDER REQUEST - Place COD order for logged-in user' :
+  isEmailRequest ? '📧 EMAIL REQUEST - Use login email automatically if logged in' : 
   isProductQuery && !isGeneralQuery ? '🛍️ PRODUCT SEARCH - Show products with photos' : 
   '❓ GENERAL/POLICY QUESTION - Answer directly, NO products'}
 
@@ -1048,11 +1513,12 @@ Customer asked: "${userMessage}"
 YOUR RESPONSE GUIDELINES:
 ✅ If PRODUCT query: "I found X products for you! Check them below with photos."
 ✅ If GENERAL query: Answer their question directly about shipping/returns/policies
-✅ If EMAIL request: "I can email you our complete catalog! Please provide your email address."
-✅ Use conversational, warm tone
-✅ Use customer's name occasionally (not every message)
-✅ Keep response to 2-4 sentences
-✅ Be helpful and guide them
+✅ If EMAIL request + logged in: "I've sent it to your email ${user_context.email || '(your account email)'}!"
+✅ If EMAIL request + guest: "Please provide your email address or sign in."
+✅ If ORDER intent + logged in: "I've placed your COD order! Check confirmation email."
+✅ If ORDER intent + guest: "Please sign in to use AI order placement."
+✅ Use conversational, warm tone. Address by name occasionally.
+✅ Keep response to 2-4 sentences. Be helpful and guide them.
 
 Your Response:`;
 
@@ -1133,6 +1599,7 @@ const getSuggestions = async (req, res) => {
         "Do you have any ongoing sales or discounts?",
         "Email me all product details",
         "Send product catalog to my email",
+        "Order a product for me",
         "What is your return policy?",
         "How long does delivery usually take?",
         "Track my order"
@@ -1203,4 +1670,62 @@ const sendProductEmail = async (req, res) => {
   }
 };
 
-module.exports = { chat, getSuggestions, sendProductEmail };
+// ── AI Order Placement API endpoint ──────────────────────────────────────────
+// Called directly from the chatbot for order confirmation flow
+// Requires JWT authentication (user must be logged in)
+const placeAIOrder = async (req, res) => {
+  const { productQuery, qty = 1, size, addressOverride } = req.body;
+
+  if (!productQuery || typeof productQuery !== 'string') {
+    return res.status(400).json({ success: false, message: 'Product name or query is required.' });
+  }
+
+  try {
+    const userId = req.user?.id;
+    const userEmail = req.user?.email;
+    const userName = req.user?.name || 'Customer';
+    const userPhone = req.user?.phone || '';
+
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Please log in to place an order.',
+      });
+    }
+
+    const result = await placeOrderByAI({
+      userId, userEmail, userName, userPhone,
+      productQuery, qty: parseInt(qty) || 1, size,
+      addressOverride,
+    });
+
+    if (result.success) {
+      return res.status(201).json({
+        success: true,
+        message: result.message,
+        order: result.order,
+        orderId: result.orderId,
+      });
+    } else if (result.needsAddress) {
+      return res.status(200).json({
+        success: false,
+        needsAddress: true,
+        message: result.message,
+        product: result.product,
+      });
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: result.message,
+      });
+    }
+  } catch (err) {
+    console.error('placeAIOrder endpoint error:', err.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to place order. Please try again.',
+    });
+  }
+};
+
+module.exports = { chat, getSuggestions, sendProductEmail, placeAIOrder };

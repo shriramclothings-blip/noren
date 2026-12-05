@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
-import { X, Send, Sparkles, ShoppingBag, Package, ExternalLink, Star, ChevronRight, MapPin, Edit3, RefreshCw, TrendingUp } from 'lucide-react';
+import { X, Send, Sparkles, ShoppingBag, Package, ExternalLink, Star, ChevronRight, MapPin, Edit3, RefreshCw, TrendingUp, CheckCircle, Mail } from 'lucide-react';
 import axios from 'axios';
+import { useAuth } from '../context/AuthContext';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
@@ -307,11 +308,12 @@ const OrderItemCard = ({ item }) => (
 );
 
 export default function ChatBot() {
+  const { user } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
-      content: 'Hello! 👋 Welcome to NOREN. I\'m your personal style assistant. I can help you discover beautiful fashion pieces, track your orders, and answer any questions. How may I assist you today?',
+      content: 'Hello! 👋 Welcome to NOREN. I\'m your personal style assistant. I can help you discover beautiful fashion pieces, track your orders, place orders, and answer any questions. How may I assist you today?',
       timestamp: new Date().toISOString(),
     }
   ]);
@@ -345,23 +347,40 @@ export default function ChatBot() {
   const loadSuggestions = async () => {
     try {
       const response = await axios.get(`${API_URL}/chatbot/suggestions`, {
-        timeout: 5000, // 5 second timeout
+        timeout: 5000,
       });
       if (response.data?.quick_questions && Array.isArray(response.data.quick_questions)) {
-        setSuggestions(response.data.quick_questions);
+        // Personalize suggestions for logged-in users
+        let qs = response.data.quick_questions;
+        if (user?.email) {
+          qs = [
+            `Email catalog to ${user.email}`,
+            'Order a product for me',
+            ...qs.filter(q => !q.toLowerCase().includes('email')).slice(0, 4),
+          ];
+        }
+        setSuggestions(qs);
       }
-      // Load popular products for display
       if (response.data?.popular_products && Array.isArray(response.data.popular_products)) {
         setPopularProducts(response.data.popular_products);
       }
     } catch (error) {
       console.error('Failed to load suggestions:', error);
-      // Keep default suggestions on error
-      setSuggestions([
-        'Show me new arrivals',
-        'Track my order',
-        'What\'s your return policy?',
-      ]);
+      setSuggestions(
+        user?.email
+          ? [
+              `Email catalog to ${user.email}`,
+              'Order a product for me',
+              'Track my order',
+              'What\'s your return policy?',
+            ]
+          : [
+              'Show me new arrivals',
+              'Send product catalog to my email',
+              'Track my order',
+              'What\'s your return policy?',
+            ]
+      );
       setPopularProducts([]);
     }
   };
@@ -386,11 +405,27 @@ export default function ChatBot() {
         content: msg.content,
       }));
 
+      // Build user context from logged-in user (auto-inject email, name, id)
+      const userContext = user ? {
+        user_id: user.id,
+        user_name: user.name,
+        email: user.email,
+        phone: user.phone || '',
+        role: user.role || 'customer',
+      } : {};
+
+      // Build request headers — include auth token for logged-in users
+      const headers = {};
+      const token = localStorage.getItem('noren_token');
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
       const response = await axios.post(`${API_URL}/chatbot/chat`, {
         message: userMessage,
         conversation_history: conversationHistory,
+        user_context: userContext,
       }, {
-        timeout: 30000, // 30 second timeout
+        timeout: 30000,
+        headers,
       });
 
       const assistantMessage = {
@@ -546,7 +581,7 @@ export default function ChatBot() {
                     margin: '4px 0 0 0',
                     fontWeight: 500,
                   }}>
-                    Style Assistant
+                    {user ? `Hi, ${user.name?.split(' ')[0] || 'there'}! ✨` : 'Style Assistant'}
                   </p>
                 </div>
               </div>
@@ -686,6 +721,139 @@ export default function ChatBot() {
                       </div>
                     )}
                     
+                    {/* Order Placed Confirmation Card */}
+                    {msg.context && msg.context.type === 'order_placed' && msg.context.data && (
+                      <div style={{ marginTop: '18px' }}>
+                        <div style={{
+                          padding: '16px',
+                          backgroundColor: '#f0fdf4',
+                          borderRadius: '12px',
+                          border: '1px solid #bbf7d0',
+                        }}>
+                          <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            marginBottom: '12px',
+                          }}>
+                            <CheckCircle style={{ width: '18px', height: '18px', color: '#16a34a' }} />
+                            <span style={{ fontSize: '14px', fontWeight: 700, color: '#15803d' }}>
+                              Order Placed Successfully!
+                            </span>
+                          </div>
+                          <div style={{
+                            fontSize: '13px',
+                            color: '#1a1a18',
+                            marginBottom: '10px',
+                          }}>
+                            <div style={{ marginBottom: '6px' }}>
+                              <span style={{ color: '#5a5750', fontWeight: 500 }}>Order ID: </span>
+                              <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1a1a18' }}>
+                                #{msg.context.data.order_id}
+                              </span>
+                            </div>
+                            <div style={{ marginBottom: '6px' }}>
+                              <span style={{ color: '#5a5750', fontWeight: 500 }}>Total: </span>
+                              <span style={{ fontWeight: 700, color: '#c9a96e', fontSize: '15px' }}>
+                                ₹{msg.context.data.total}
+                              </span>
+                            </div>
+                            <div style={{ marginBottom: '6px' }}>
+                              <span style={{ color: '#5a5750', fontWeight: 500 }}>Payment: </span>
+                              <span style={{ fontWeight: 600 }}>Cash on Delivery</span>
+                            </div>
+                            {msg.context.data.address && (
+                              <div style={{ marginBottom: '6px' }}>
+                                <span style={{ color: '#5a5750', fontWeight: 500 }}>Delivery: </span>
+                                <span style={{ fontSize: '12px' }}>{msg.context.data.address}</span>
+                              </div>
+                            )}
+                          </div>
+                          {msg.context.data.items && msg.context.data.items.length > 0 && (
+                            <div style={{ marginTop: '12px' }}>
+                              {msg.context.data.items.map((item, iidx) => (
+                                <div key={iidx} style={{
+                                  display: 'flex',
+                                  gap: '10px',
+                                  padding: '10px',
+                                  backgroundColor: '#fff',
+                                  borderRadius: '8px',
+                                  border: '1px solid #bbf7d0',
+                                  marginBottom: iidx < msg.context.data.items.length - 1 ? '8px' : 0,
+                                }}>
+                                  {item.image && (
+                                    <img
+                                      src={item.image}
+                                      alt={item.title}
+                                      style={{ width: '50px', height: '50px', objectFit: 'cover', borderRadius: '6px' }}
+                                      onError={(e) => { e.target.style.display = 'none'; }}
+                                    />
+                                  )}
+                                  <div style={{ flex: 1 }}>
+                                    <p style={{ fontSize: '13px', fontWeight: 600, margin: '0 0 4px', color: '#1a1a18' }}>
+                                      {item.title}
+                                    </p>
+                                    <p style={{ fontSize: '11px', color: '#5a5750', margin: 0 }}>
+                                      Size: {item.size} · Qty: {item.quantity}
+                                    </p>
+                                  </div>
+                                  <span style={{ fontSize: '14px', fontWeight: 700, color: '#c9a96e', alignSelf: 'center' }}>
+                                    ₹{item.line_total}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <a
+                            href="/orders"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              marginTop: '14px',
+                              padding: '10px 18px',
+                              backgroundColor: '#1a1a18',
+                              color: '#c9a96e',
+                              borderRadius: '8px',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              textDecoration: 'none',
+                              letterSpacing: '0.04em',
+                            }}
+                          >
+                            <Package style={{ width: '14px', height: '14px' }} />
+                            Track Order
+                          </a>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Email Sent Confirmation */}
+                    {msg.context && (msg.context.type === 'email_sent' || msg.context.type === 'specific_product_email_sent') && msg.context.data && (
+                      <div style={{ marginTop: '14px' }}>
+                        <div style={{
+                          padding: '14px',
+                          backgroundColor: '#eff6ff',
+                          borderRadius: '10px',
+                          border: '1px solid #bfdbfe',
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: '10px',
+                        }}>
+                          <Mail style={{ width: '18px', height: '18px', color: '#2563eb', flexShrink: 0, marginTop: '2px' }} />
+                          <div>
+                            <p style={{ fontSize: '13px', fontWeight: 600, color: '#1e40af', margin: '0 0 4px' }}>
+                              Email Sent Successfully!
+                            </p>
+                            <p style={{ fontSize: '12px', color: '#3730a3', margin: 0 }}>
+                              {msg.context.data.productCount} product{msg.context.data.productCount !== 1 ? 's' : ''} sent to{' '}
+                              <strong>{msg.context.data.email}</strong>
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Order Details */}
                     {msg.context && msg.context.type === 'order' && msg.context.data && (
                       <div style={{ marginTop: '18px' }}>
@@ -995,7 +1163,10 @@ export default function ChatBot() {
               textAlign: 'center',
               letterSpacing: '0.05em',
             }}>
-              AI-Powered Assistant • Need help? <span style={{ color: '#c9a96e', fontWeight: 600 }}>support@norenfastion.shop</span>
+              {user
+                ? <>AI Assistant • Logged in as <span style={{ color: '#c9a96e', fontWeight: 600 }}>{user.email}</span></>
+                : <>AI-Powered Assistant • Need help? <span style={{ color: '#c9a96e', fontWeight: 600 }}>support@norenfastion.shop</span></>
+              }
             </p>
           </div>
         </div>
