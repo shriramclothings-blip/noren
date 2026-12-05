@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { useState, useEffect } from 'react';
 import { MessageSquare, Phone, CheckCircle, XCircle, RefreshCw, Send, Users, BarChart3, MessageCircle } from 'lucide-react';
 import api from '../../utils/api';
 import toast from 'react-hot-toast';
