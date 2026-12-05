@@ -1,3 +1,5 @@
+// NOREN E-Commerce Platform - Backend API Server
+// Updated: 2026-12-05 - Added Shipment & Logistics Portal Routes
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
@@ -66,6 +68,10 @@ const fs = require('fs');
 const multer = require('multer');
 app.use(express.json({ limit: '1024mb' }));
 app.use(express.urlencoded({ limit: '1024mb', extended: true }));
+
+// ── Shipment Portal Routes ───────────────────────────────────────────────────
+const shipmentPortalRoutes = require('./routes/shipmentPortal');
+app.use('/api/shipment-portal', shipmentPortalRoutes);
 // ── WhatsApp Setup Page (public access) ──────────────────────────────────────
 app.get('/whatsapp-setup.html', (req, res) => {
   const filePath = path.join(__dirname, 'public', 'whatsapp-setup.html');
