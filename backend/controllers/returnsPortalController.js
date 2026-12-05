@@ -3,6 +3,10 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const { pool } = require('../config/db');
+const {
+  sendReturnInitiated,
+  sendReturnApproved,
+} = require('../services/shipmentMailService');
 
 const getReturns = async (req, res) => {
   try {
@@ -85,6 +89,19 @@ const createReturn = async (req, res) => {
 
     await client.query(`UPDATE src_shipments SET status='return_initiated', updated_at=NOW() WHERE id=$1`, [original_shipment_id]);
     await client.query('COMMIT');
+
+    // Email customer
+    try {
+      const r = await pool.query(
+        `SELECT o.email, o.full_name FROM src_shipments s LEFT JOIN src_orders o ON s.order_id=o.id WHERE s.id=$1`,
+        [original_shipment_id]
+      );
+      const shipmentRow = { order_id: shipment.rows[0].order_id, shipment_id: shipment.rows[0].shipment_id };
+      if (r.rows[0]?.email) {
+        sendReturnInitiated(r.rows[0].email, r.rows[0].full_name, shipmentRow, return_shipment_id, return_reason).catch(() => {});
+      }
+    } catch {}
+
     res.status(201).json({ success: true, message: 'Return created', data: result.rows[0] });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -112,6 +129,24 @@ const updateReturnApproval = async (req, res) => {
 
     if (!result.rows.length) throw new Error('Return not found');
     await client.query('COMMIT');
+
+    // Email customer on approval
+    if (action === 'approve') {
+      try {
+        const ret = result.rows[0];
+        const r = await pool.query(
+          `SELECT o.email, o.full_name, s.shipment_id, s.order_id
+           FROM src_return_shipments rs
+           LEFT JOIN src_shipments s ON rs.original_shipment_id = s.id
+           LEFT JOIN src_orders o ON s.order_id = o.id
+           WHERE rs.id = $1`, [req.params.id]
+        );
+        if (r.rows[0]?.email) {
+          sendReturnApproved(r.rows[0].email, r.rows[0].full_name, r.rows[0], ret.return_shipment_id).catch(() => {});
+        }
+      } catch {}
+    }
+
     res.json({ success: true, message: `Return ${action}d`, data: result.rows[0] });
   } catch (error) {
     await client.query('ROLLBACK');

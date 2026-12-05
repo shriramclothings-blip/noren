@@ -3,6 +3,13 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const { pool } = require('../config/db');
+const {
+  sendOutForDelivery,
+  sendShipmentDelivered,
+  sendDeliveryFailed,
+  sendRTOInitiated,
+  sendShipmentCancelled,
+} = require('../services/shipmentMailService');
 
 const getCouriers = async (req, res) => {
   try {
@@ -173,6 +180,25 @@ const updateShipmentStatus = async (req, res) => {
     `, [id, req.user.id, req.user.role, req.user.name, `Status → ${status}`]);
 
     await client.query('COMMIT');
+
+    // Send status-specific emails
+    try {
+      const r = await pool.query(`
+        SELECT s.*, o.email, o.full_name, cp.name AS courier_name
+        FROM src_shipments s
+        LEFT JOIN src_orders o ON s.order_id = o.id
+        LEFT JOIN src_courier_partners cp ON s.courier_partner_id = cp.id
+        WHERE s.id = $1
+      `, [id]);
+      const data = r.rows[0];
+      if (data?.email) {
+        if (status === 'out_for_delivery')  sendOutForDelivery(data.email, data.full_name, data).catch(() => {});
+        if (status === 'delivered')         sendShipmentDelivered(data.email, data.full_name, data).catch(() => {});
+        if (status === 'delivery_failed')   sendDeliveryFailed(data.email, data.full_name, data).catch(() => {});
+        if (status === 'rto_initiated')     sendRTOInitiated(data.email, data.full_name, data).catch(() => {});
+      }
+    } catch {}
+
     res.json({ success: true, message: 'Status updated', data: result.rows[0] });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -208,6 +234,19 @@ const cancelShipment = async (req, res) => {
     `, [id, req.user.id, req.user.role, req.user.name, `Cancelled: ${reason}`]);
 
     await client.query('COMMIT');
+
+    // Send cancellation email
+    try {
+      const r = await pool.query(`
+        SELECT s.*, o.email, o.full_name, cp.name AS courier_name
+        FROM src_shipments s LEFT JOIN src_orders o ON s.order_id = o.id
+        LEFT JOIN src_courier_partners cp ON s.courier_partner_id = cp.id
+        WHERE s.id = $1
+      `, [id]);
+      const d = r.rows[0];
+      if (d?.email) sendShipmentCancelled(d.email, d.full_name, d, reason).catch(() => {});
+    } catch {}
+
     res.json({ success: true, message: 'Shipment cancelled', data: result.rows[0] });
   } catch (error) {
     await client.query('ROLLBACK');

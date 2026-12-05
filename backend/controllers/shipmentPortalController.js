@@ -3,6 +3,14 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const { pool } = require('../config/db');
+const {
+  sendShipmentCreated,
+  sendShipmentDelivered,
+  sendOutForDelivery,
+  sendDeliveryFailed,
+  sendRTOInitiated,
+  sendShipmentCancelled,
+} = require('../services/shipmentMailService');
 
 // ─── Dashboard Statistics ──────────────────────────────────────────────────────
 const getDashboardStats = async (req, res) => {
@@ -616,6 +624,20 @@ const createShipment = async (req, res) => {
     );
 
     await client.query('COMMIT');
+
+    // Send shipment created email
+    try {
+      const orderData = await pool.query(
+        `SELECT o.email, o.full_name, s.*, cp.name AS courier_name
+         FROM src_shipments s
+         LEFT JOIN src_orders o ON s.order_id = o.id
+         LEFT JOIN src_courier_partners cp ON s.courier_partner_id = cp.id
+         WHERE s.id = $1`, [newShipment.id]
+      );
+      if (orderData.rows[0]?.email) {
+        sendShipmentCreated(orderData.rows[0].email, orderData.rows[0].full_name, orderData.rows[0]).catch(() => {});
+      }
+    } catch {}
 
     res.status(201).json({
       success: true,

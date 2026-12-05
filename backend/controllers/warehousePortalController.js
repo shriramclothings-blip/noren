@@ -3,6 +3,23 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const { pool } = require('../config/db');
+const {
+  sendShipmentPacked,
+  sendShipmentDispatched,
+} = require('../services/shipmentMailService');
+
+// helper: get customer email for a shipment
+async function getCustomerEmail(client, shipmentId) {
+  const r = await client.query(`
+    SELECT o.email, o.full_name, s.*,
+      cp.name AS courier_name
+    FROM src_shipments s
+    LEFT JOIN src_orders o ON s.order_id = o.id
+    LEFT JOIN src_courier_partners cp ON s.courier_partner_id = cp.id
+    WHERE s.id = $1
+  `, [shipmentId]);
+  return r.rows[0] || null;
+}
 
 const getWarehouses = async (req, res) => {
   try {
@@ -73,7 +90,7 @@ const startPacking = async (req, res) => {
     const { shipment_id } = req.body;
 
     const result = await client.query(`
-      UPDATE src_shipments SET status = 'processing', assigned_packer_id = $1, packing_started_at = NOW(), updated_at = NOW()
+      UPDATE src_shipments SET status = 'processing', assigned_packer_id = $1, updated_at = NOW()
       WHERE id = $2 AND status = 'pending' RETURNING *
     `, [req.user.id, shipment_id]);
 
@@ -114,8 +131,8 @@ const completePacking = async (req, res) => {
       UPDATE src_shipments SET status = 'ready_to_ship',
         weight = COALESCE($1, weight), length = COALESCE($2, length),
         width = COALESCE($3, width), height = COALESCE($4, height),
-        volumetric_weight = $5, package_count = $6,
-        packing_completed_at = NOW(), updated_at = NOW()
+        volumetric_weight = $5, number_of_packages = $6,
+        packed_at = NOW(), updated_at = NOW()
       WHERE id = $7 RETURNING *
     `, [actual_weight, length, width, height, vol, package_count, id]);
 
@@ -133,6 +150,13 @@ const completePacking = async (req, res) => {
     `, [id, req.user.id]);
 
     await client.query('COMMIT');
+
+    // Send packing email
+    const customer = await getCustomerEmail(client, parseInt(id));
+    if (customer?.email) {
+      sendShipmentPacked(customer.email, customer.full_name, customer).catch(() => {});
+    }
+
     res.json({ success: true, message: 'Packing completed', data: result.rows[0] });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -227,7 +251,7 @@ const confirmPickup = async (req, res) => {
     if (!result.rows.length) throw new Error('Manifest not found');
 
     await client.query(`
-      UPDATE src_shipments SET status = 'picked_up', shipped_at = NOW(), updated_at = NOW()
+      UPDATE src_shipments SET status = 'picked_up', shipped_at = NOW(), picked_up_at = NOW(), updated_at = NOW()
       WHERE manifest_id = $1
     `, [id]);
 
@@ -238,6 +262,22 @@ const confirmPickup = async (req, res) => {
     `, [`Picked up by ${pickup_person_name || 'courier'}`, req.user.id, id]);
 
     await client.query('COMMIT');
+
+    // Send dispatch email to all customers in this manifest
+    const shipments = await pool.query(`
+      SELECT s.*, o.email, o.full_name, cp.name AS courier_name
+      FROM src_shipments s
+      LEFT JOIN src_orders o ON s.order_id = o.id
+      LEFT JOIN src_courier_partners cp ON s.courier_partner_id = cp.id
+      WHERE s.manifest_id = $1
+    `, [id]);
+
+    for (const s of shipments.rows) {
+      if (s.email) {
+        sendShipmentDispatched(s.email, s.full_name, s).catch(() => {});
+      }
+    }
+
     res.json({ success: true, message: 'Pickup confirmed', data: result.rows[0] });
   } catch (error) {
     await client.query('ROLLBACK');
