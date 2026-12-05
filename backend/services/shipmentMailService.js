@@ -1,362 +1,709 @@
 // ═══════════════════════════════════════════════════════════════════════════════
-// NOREN SHIPMENT EMAIL SERVICE
-// Professional, branded transactional emails for every shipment stage.
-// Uses the existing Resend-based sendMail() utility.
+// NOREN SHIPMENT EMAIL SERVICE — Exact brand template
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const { sendMail } = require('./mailService');
 
-// ─── Brand tokens ──────────────────────────────────────────────────────────────
-const BRAND = {
-  name:    'NOREN',
-  tagline: 'Premium Fashion Delivered',
-  color:   '#0ea5e9',          // primary-500
-  dark:    '#0369a1',          // primary-700
-  accent:  '#f59e0b',          // amber
-  site:    process.env.SITE_URL || 'https://www.norenfastion.shop',
-  support: process.env.EMAIL_USER || 'support@norenfastion.shop',
-  logo:    `${process.env.SITE_URL || 'https://www.norenfastion.shop'}/logo.png`,
-  instagram: 'https://www.instagram.com/norenfashion',
+const SITE   = process.env.SITE_URL   || 'https://www.norenfastion.shop';
+const PHONE  = '+91 91049 58505';
+const SUPPORT_EMAIL = 'support@norenfastion.shop';
+const TRACK_URL = `${SITE}/track`;
+
+const currency = (v) => `₹${parseFloat(v || 0).toLocaleString('en-IN')}`;
+const fmtDate  = (d) => d
+  ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+  : '—';
+const fmtDateShort = (d) => d
+  ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+  : '—';
+
+// ─── Status pill ───────────────────────────────────────────────────────────────
+const pill = (label, color = '#16a34a') =>
+  `<span style="display:inline-block;padding:2px 10px;border-radius:12px;font-size:11px;font-weight:700;background:${color}20;color:${color};border:1px solid ${color}40">${label}</span>`;
+
+// ─── Progress timeline steps ───────────────────────────────────────────────────
+// states: done | active | todo
+const progressBar = (steps) => {
+  const total = steps.length;
+  const cols  = steps.map((s, i) => {
+    const dot = s.state === 'done'
+      ? `<div style="width:32px;height:32px;border-radius:50%;background:#000;color:#fff;display:flex;align-items:center;justify-content:center;margin:0 auto 6px;font-size:14px">✓</div>`
+      : s.state === 'active'
+      ? `<div style="width:32px;height:32px;border-radius:50%;background:#333;color:#fff;display:flex;align-items:center;justify-content:center;margin:0 auto 6px;font-size:14px">${s.icon || '●'}</div>`
+      : `<div style="width:32px;height:32px;border-radius:50%;background:#e5e7eb;color:#9ca3af;display:flex;align-items:center;justify-content:center;margin:0 auto 6px;font-size:14px">${s.icon || '○'}</div>`;
+    const lineR = i < total - 1
+      ? `<div style="position:absolute;top:16px;left:50%;width:100%;height:2px;background:${s.state === 'done' ? '#000' : '#e5e7eb'};z-index:0"></div>`
+      : '';
+    return `<td style="text-align:center;vertical-align:top;padding:0 4px;position:relative;width:${100/total}%">
+      ${lineR}
+      <div style="position:relative;z-index:1">${dot}</div>
+      <div style="font-size:11px;font-weight:${s.state !== 'todo' ? '700' : '400'};color:${s.state !== 'todo' ? '#111' : '#9ca3af'}">${s.label}</div>
+      ${s.time ? `<div style="font-size:10px;color:#6b7280;margin-top:2px">${s.time}</div>` : ''}
+    </td>`;
+  }).join('');
+  return `<table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:0"><tr>${cols}</tr></table>`;
 };
 
-// ─── Base HTML wrapper ─────────────────────────────────────────────────────────
-const wrap = (title, body) => `
+// ─── Info row ─────────────────────────────────────────────────────────────────
+const iRow = (label, value) =>
+  `<tr><td style="padding:4px 0;font-size:13px;color:#6b7280;width:40%;vertical-align:top">${label}</td><td style="padding:4px 0;font-size:13px;color:#111;font-weight:500">: ${value}</td></tr>`;
+
+// ─── Section heading ──────────────────────────────────────────────────────────
+const secHead = (icon, title) =>
+  `<p style="font-size:14px;font-weight:700;color:#111;margin:0 0 12px;display:flex;align-items:center;gap:8px">${icon} ${title}</p>`;
+
+// ─── Master template wrapper ──────────────────────────────────────────────────
+const masterWrap = ({ headerTitle, headerSub, headerText, ctaLabel, ctaUrl, heroImg, body }) => `
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>${title}</title>
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: #f1f5f9; font-family: 'Inter', Arial, sans-serif; color: #1e293b; }
-  .outer  { max-width: 600px; margin: 32px auto; background: #fff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,.08); }
-  .header { background: linear-gradient(135deg, ${BRAND.color} 0%, ${BRAND.dark} 100%); padding: 36px 40px; text-align: center; }
-  .header h1 { color: #fff; font-size: 28px; font-weight: 700; letter-spacing: -0.5px; }
-  .header p  { color: rgba(255,255,255,.8); font-size: 13px; margin-top: 4px; }
-  .badge  { display: inline-block; background: rgba(255,255,255,.18); color: #fff; border-radius: 20px; padding: 6px 18px; font-size: 13px; font-weight: 600; margin-top: 14px; letter-spacing: .5px; }
-  .body   { padding: 36px 40px; }
-  .greeting { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
-  .lead   { color: #64748b; font-size: 14px; line-height: 1.6; margin-bottom: 28px; }
-  .info-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px 24px; margin-bottom: 24px; }
-  .info-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid #e2e8f0; font-size: 14px; }
-  .info-row:last-child { border-bottom: none; }
-  .info-label { color: #64748b; font-weight: 500; }
-  .info-value { font-weight: 600; color: #0f172a; text-align: right; max-width: 60%; }
-  .status-pill { display: inline-block; padding: 4px 14px; border-radius: 20px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; }
-  .cta-btn { display: block; width: fit-content; margin: 24px auto 0; background: linear-gradient(135deg, ${BRAND.color}, ${BRAND.dark}); color: #fff; padding: 14px 36px; border-radius: 50px; font-size: 15px; font-weight: 600; text-decoration: none; text-align: center; }
-  .timeline { margin: 24px 0; }
-  .tl-step { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 16px; }
-  .tl-dot-done  { width: 28px; height: 28px; border-radius: 50%; background: #22c55e; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; flex-shrink: 0; }
-  .tl-dot-active{ width: 28px; height: 28px; border-radius: 50%; background: ${BRAND.color}; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; flex-shrink: 0; }
-  .tl-dot-todo  { width: 28px; height: 28px; border-radius: 50%; background: #e2e8f0; color: #94a3b8; display: flex; align-items: center; justify-content: center; font-size: 13px; flex-shrink: 0; }
-  .tl-label { font-size: 14px; }
-  .tl-label strong { display: block; font-weight: 600; }
-  .tl-label span   { color: #64748b; font-size: 12px; }
-  .divider { border: none; border-top: 1px solid #e2e8f0; margin: 28px 0; }
-  .footer  { background: #f8fafc; padding: 24px 40px; text-align: center; border-top: 1px solid #e2e8f0; }
-  .footer p { color: #94a3b8; font-size: 12px; line-height: 1.8; }
-  .footer a { color: ${BRAND.color}; text-decoration: none; }
-  .social-row { margin: 12px 0 8px; }
-  .social-row a { display: inline-block; margin: 0 6px; color: #64748b; font-size: 12px; text-decoration: none; }
-  @media(max-width:600px){
-    .outer{ margin: 0; border-radius: 0; }
-    .header, .body, .footer { padding: 24px 20px; }
-    .info-row { flex-direction: column; align-items: flex-start; gap: 2px; }
-    .info-value { text-align: left; max-width: 100%; }
-  }
-</style>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>${headerTitle}</title>
 </head>
-<body>
-<div class="outer">
-  <div class="header">
-    <h1>✦ NOREN</h1>
-    <p>${BRAND.tagline}</p>
-  </div>
-  ${body}
-  <div class="footer">
-    <div class="social-row">
-      <a href="${BRAND.site}">🌐 Website</a>
-      <a href="${BRAND.instagram}">📸 Instagram</a>
-      <a href="mailto:${BRAND.support}">✉ Support</a>
-    </div>
-    <p>
-      NOREN Fashion · Premium Clothing Brand<br/>
-      Questions? Email us at <a href="mailto:${BRAND.support}">${BRAND.support}</a><br/>
-      © ${new Date().getFullYear()} NOREN. All rights reserved.
-    </p>
-  </div>
-</div>
+<body style="margin:0;padding:0;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif">
+<table cellpadding="0" cellspacing="0" style="max-width:680px;margin:24px auto;width:100%">
+  <tr><td>
+
+  <!-- TOP NAV BAR -->
+  <table cellpadding="0" cellspacing="0" style="width:100%;background:#fff;padding:12px 24px;border-bottom:1px solid #e5e7eb">
+    <tr>
+      <td style="font-size:22px;font-weight:800;letter-spacing:-1px;color:#111">NOREN</td>
+      <td style="font-size:11px;color:#6b7280;padding-left:12px;border-left:1px solid #d1d5db">norenfastion.shop</td>
+      <td style="text-align:right;font-size:11px;color:#6b7280">
+        🎧 Need Help?<br/><strong style="color:#111;font-size:12px">${PHONE}</strong>
+      </td>
+    </tr>
+  </table>
+
+  <!-- HERO SECTION -->
+  <table cellpadding="0" cellspacing="0" style="width:100%;background:#111;position:relative;overflow:hidden">
+    <tr>
+      <td style="padding:40px 36px;vertical-align:middle;width:55%">
+        <h1 style="font-size:32px;font-weight:800;color:#fff;margin:0 0 10px;line-height:1.1">${headerTitle}</h1>
+        <p style="font-size:14px;font-weight:600;color:#fff;margin:0 0 6px">${headerSub}</p>
+        <p style="font-size:13px;color:#9ca3af;margin:0 0 24px;line-height:1.5">${headerText}</p>
+        <a href="${ctaUrl}" style="display:inline-block;padding:12px 24px;border:2px solid #fff;color:#fff;font-size:13px;font-weight:600;text-decoration:none;border-radius:4px">${ctaLabel} →</a>
+      </td>
+      <td style="width:45%;vertical-align:bottom;text-align:right;padding:0">
+        ${heroImg ? `<img src="${heroImg}" alt="NOREN" style="width:100%;max-width:280px;display:block;margin-left:auto" />` : `<div style="height:220px;background:linear-gradient(135deg,#1a1a1a,#333)"></div>`}
+      </td>
+    </tr>
+  </table>
+
+  <!-- MAIN CONTENT -->
+  <table cellpadding="0" cellspacing="0" style="width:100%;background:#fff;padding:0">
+    <tr><td style="padding:28px 32px">
+      ${body}
+    </td></tr>
+  </table>
+
+  <!-- FOOTER -->
+  <table cellpadding="0" cellspacing="0" style="width:100%;background:#fff;border-top:1px solid #e5e7eb;margin-top:1px">
+    <tr>
+      <td style="padding:28px 32px">
+        <table cellpadding="0" cellspacing="0" style="width:100%">
+          <tr valign="top">
+            <td style="width:30%;padding-right:20px">
+              <p style="font-size:20px;font-weight:800;color:#111;margin:0 0 4px">NOREN</p>
+              <p style="font-size:12px;color:#6b7280;margin:0;font-style:italic">Wear The Better You</p>
+            </td>
+            <td style="width:30%;padding-right:20px">
+              <p style="font-size:12px;font-weight:700;color:#111;margin:0 0 8px">Quick Links</p>
+              <p style="margin:0;line-height:1.9;font-size:12px;color:#374151">
+                <a href="${SITE}/contact" style="color:#374151;text-decoration:none">Contact Us</a><br/>
+                <a href="${SITE}/shipping-policy" style="color:#374151;text-decoration:none">Shipping Policy</a><br/>
+                <a href="${SITE}/return-policy" style="color:#374151;text-decoration:none">Return &amp; Refund Policy</a>
+              </p>
+            </td>
+            <td style="width:25%;padding-right:20px">
+              <p style="font-size:12px;font-weight:700;color:#111;margin:0 0 8px">Support</p>
+              <p style="font-size:12px;color:#374151;margin:0;line-height:1.9">
+                ${SUPPORT_EMAIL}<br/>${PHONE}
+              </p>
+            </td>
+            <td style="width:15%;text-align:right">
+              <p style="font-size:12px;font-weight:700;color:#111;margin:0 0 8px">Follow Us</p>
+              <div style="font-size:18px;line-height:2">
+                <a href="https://instagram.com/norenfashion" style="text-decoration:none;color:#111;margin-right:6px">📸</a>
+                <a href="https://youtube.com/@norenfashion" style="text-decoration:none;color:#111;margin-right:6px">▶</a>
+                <a href="https://x.com/norenfashion" style="text-decoration:none;color:#111;margin-right:6px">𝕏</a>
+                <a href="https://pinterest.com/norenfashion" style="text-decoration:none;color:#111">📌</a>
+              </div>
+            </td>
+          </tr>
+        </table>
+        <div style="border-top:1px solid #e5e7eb;margin-top:20px;padding-top:14px;text-align:center;font-size:11px;color:#9ca3af">
+          © ${new Date().getFullYear()} NOREN. All rights reserved. &nbsp;|&nbsp; norenfastion.shop
+        </div>
+      </td>
+    </tr>
+  </table>
+
+  </td></tr>
+</table>
 </body>
 </html>`;
 
-// ─── Helpers ───────────────────────────────────────────────────────────────────
-const currency = (v) => `₹${parseFloat(v || 0).toLocaleString('en-IN')}`;
-const fmtDate  = (d) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
-const statusPill = (label, bg = BRAND.color) =>
-  `<span class="status-pill" style="background:${bg}20;color:${bg}">${label}</span>`;
+// ─── Build order/shipment info block ─────────────────────────────────────────
+const buildInfoBlock = (order, shipment) => `
+  <!-- INFO CARDS -->
+  <table cellpadding="0" cellspacing="0" style="width:100%;margin-bottom:24px;border-collapse:collapse">
+    <tr valign="top">
+      <!-- Customer Info -->
+      <td style="width:48%;border:1px solid #e5e7eb;border-radius:8px;padding:16px;margin-right:16px">
+        ${secHead('👤', 'Customer Information')}
+        <table cellpadding="0" cellspacing="0" style="width:100%">
+          ${iRow('Name',       order.full_name   || '—')}
+          ${iRow('Email',      order.email       || '—')}
+          ${iRow('Phone',      order.mobile      || '—')}
+          ${iRow('Customer ID',order.user_code   || order.user_id ? `NOREN${String(order.user_id).padStart(6,'0')}` : '—')}
+        </table>
+        <p style="font-size:12px;color:#6b7280;margin:10px 0 4px;font-weight:600">Billing Address</p>
+        <p style="font-size:12px;color:#374151;margin:0;line-height:1.6">${order.address || '—'}, ${order.city || ''}, ${order.state || ''} — ${order.pincode || ''}, India</p>
+      </td>
+      <td style="width:4%"></td>
+      <!-- Order Info -->
+      <td style="width:48%;border:1px solid #e5e7eb;border-radius:8px;padding:16px">
+        ${secHead('📋', 'Order Information')}
+        <table cellpadding="0" cellspacing="0" style="width:100%">
+          ${iRow('Order ID',       `<strong>#${order.order_id || '—'}</strong>`)}
+          ${iRow('Invoice ID',     order.invoice_id || `INV${order.order_id || '—'}`)}
+          ${iRow('Shipment ID',    `<strong>${shipment.shipment_id || '—'}</strong>`)}
+          ${iRow('Tracking ID',    shipment.tracking_number  || 'Pending')}
+          ${iRow('AWB Number',     shipment.awb_number || shipment.tracking_number || 'Pending')}
+          <tr><td colspan="2" style="padding:6px 0"><hr style="border:none;border-top:1px solid #f3f4f6;margin:0"/></td></tr>
+          ${iRow('Order Date',     fmtDate(order.created_at || order.order_date))}
+          ${iRow('Payment ID',     order.razorpay_payment_id || order.payment_id || '—')}
+          ${iRow('Transaction ID', order.razorpay_payment_id || order.transaction_id || '—')}
+          ${iRow('Courier',        shipment.courier_name || 'Assigned on dispatch')}
+          ${iRow('Order Status',   pill(order.status || 'Processing', '#2563eb'))}
+          ${iRow('Payment Status', pill(order.payment_status === 'paid' ? 'Paid' : (order.payment_status || 'Pending'), order.payment_status === 'paid' ? '#16a34a' : '#d97706'))}
+        </table>
+      </td>
+    </tr>
+  </table>`;
 
-const infoRow = (label, value) =>
-  `<div class="info-row"><span class="info-label">${label}</span><span class="info-value">${value}</span></div>`;
-
-const shipmentCard = (s) => `
-<div class="info-card">
-  ${infoRow('Shipment ID',    `<span style="font-family:monospace">${s.shipment_id || '—'}</span>`)}
-  ${infoRow('Order ID',       `<span style="font-family:monospace">${s.order_id || '—'}</span>`)}
-  ${infoRow('Tracking / AWB', `<span style="font-family:monospace">${s.tracking_number || 'Pending'}</span>`)}
-  ${infoRow('Courier',        s.courier_name || 'Assigned on dispatch')}
-  ${infoRow('Payment',        s.payment_method?.toUpperCase() === 'COD' ? `COD — ${currency(s.cod_amount)}` : 'Prepaid ✓')}
-  ${infoRow('Est. Delivery',  fmtDate(s.estimated_delivery_date))}
-</div>`;
-
-const ctaBtn = (label, url) =>
-  `<a class="cta-btn" href="${url}">${label}</a>`;
-
-const trackUrl = (shipmentId) =>
-  `${BRAND.site}/track?id=${shipmentId}`;
-
-// ─── 1. Order Confirmed → Shipment Created ─────────────────────────────────────
-const sendShipmentCreated = async (email, name, shipment) => {
-  const subject = `Your order is being prepared — ${shipment.order_id}`;
-  const html = wrap(subject, `
-    <div class="body">
-      <p class="greeting">Hi ${name},</p>
-      <p class="lead">Great news! We've received your order and it's now being prepared for shipment.
-        Our team is picking and packing your items with care. 🎁</p>
-      ${shipmentCard(shipment)}
-      <div class="timeline">
-        <div class="tl-step">
-          <div class="tl-dot-done">✓</div>
-          <div class="tl-label"><strong>Order Confirmed</strong><span>Payment received</span></div>
+// ─── Products block ───────────────────────────────────────────────────────────
+const buildProductsBlock = (items = []) => {
+  if (!items.length) return '';
+  const rows = items.map(item => `
+    <tr style="border-bottom:1px solid #f3f4f6">
+      <td style="padding:14px 0">
+        <div style="display:flex;align-items:center;gap:12px">
+          ${item.image_url ? `<img src="${item.image_url}" width="60" height="60" style="border-radius:6px;object-fit:cover" />` : `<div style="width:60px;height:60px;background:#f3f4f6;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:20px">👕</div>`}
+          <div>
+            <p style="font-size:14px;font-weight:700;color:#111;margin:0 0 3px">${item.title || item.product_title || '—'}</p>
+            <p style="font-size:12px;color:#6b7280;margin:0">SKU: ${item.sku || item.product_sku || '—'} &nbsp;|&nbsp; Size: ${item.size || '—'} &nbsp;|&nbsp; Qty: ${item.quantity}</p>
+          </div>
         </div>
-        <div class="tl-step">
-          <div class="tl-dot-active">●</div>
-          <div class="tl-label"><strong>Preparing Shipment</strong><span>Picking &amp; packing your items</span></div>
+      </td>
+      <td style="padding:14px 8px;text-align:right;vertical-align:middle">
+        ${item.original_price ? `<span style="font-size:13px;color:#9ca3af;text-decoration:line-through">₹${parseFloat(item.original_price).toLocaleString('en-IN')}</span>` : ''}
+        ${item.discount_amount ? `<span style="font-size:13px;color:#ef4444;margin-left:6px">-₹${parseFloat(item.discount_amount).toLocaleString('en-IN')}</span>` : ''}
+        <p style="font-size:15px;font-weight:700;color:#111;margin:4px 0 0">${currency(item.price || item.unit_price)}</p>
+      </td>
+    </tr>`).join('');
+
+  return `
+  <div style="border:1px solid #e5e7eb;border-radius:8px;padding:16px;margin-bottom:24px">
+    ${secHead('📦', 'Products in Your Order')}
+    <table cellpadding="0" cellspacing="0" style="width:100%">
+      ${rows}
+    </table>
+  </div>`;
+};
+
+// ─── Payment + Price block ────────────────────────────────────────────────────
+const buildPaymentBlock = (order) => `
+  <table cellpadding="0" cellspacing="0" style="width:100%;margin-bottom:24px;border-collapse:collapse">
+    <tr valign="top">
+      <td style="width:48%;border:1px solid #e5e7eb;border-radius:8px;padding:16px">
+        ${secHead('💳', 'Payment Information')}
+        <table cellpadding="0" cellspacing="0" style="width:100%">
+          ${iRow('Payment Method',   (order.payment_method || 'COD').toUpperCase())}
+          ${iRow('Payment Status',   pill(order.payment_status === 'paid' ? 'Paid' : 'Pending', order.payment_status === 'paid' ? '#16a34a' : '#d97706'))}
+          ${iRow('Transaction ID',   order.razorpay_payment_id || order.transaction_id || '—')}
+          ${iRow('Payment Date',     fmtDate(order.payment_date || order.updated_at))}
+          ${iRow('Amount Paid',      `<strong>${currency(order.total)}</strong>`)}
+        </table>
+      </td>
+      <td style="width:4%"></td>
+      <td style="width:48%;border:1px solid #e5e7eb;border-radius:8px;padding:16px">
+        ${secHead('🧾', 'Price Breakdown')}
+        <table cellpadding="0" cellspacing="0" style="width:100%">
+          ${iRow('Subtotal',         currency(order.subtotal || order.total))}
+          ${parseFloat(order.discount_amount) > 0 ? iRow('Discount', `<span style="color:#ef4444">-${currency(order.discount_amount)}</span>`) : ''}
+          ${iRow('Shipping Charges', order.shipping_charges > 0 ? currency(order.shipping_charges) : '<span style="color:#16a34a">₹0 FREE</span>')}
+          ${order.tax_amount > 0 ? iRow('GST (18%)', currency(order.tax_amount)) : ''}
+        </table>
+        <div style="border-top:2px solid #111;margin-top:10px;padding-top:10px">
+          <table cellpadding="0" cellspacing="0" style="width:100%">
+            <tr>
+              <td style="font-size:15px;font-weight:700;color:#111">Grand Total</td>
+              <td style="text-align:right;font-size:15px;font-weight:800;color:#111">: ${currency(order.total)}</td>
+            </tr>
+          </table>
         </div>
-        <div class="tl-step">
-          <div class="tl-dot-todo">○</div>
-          <div class="tl-label"><strong>Dispatched</strong><span>Handed over to courier</span></div>
-        </div>
-        <div class="tl-step">
-          <div class="tl-dot-todo">○</div>
-          <div class="tl-label"><strong>Delivered</strong><span>At your doorstep</span></div>
-        </div>
-      </div>
-      ${ctaBtn('Track Your Order', trackUrl(shipment.shipment_id))}
-    </div>`);
+      </td>
+    </tr>
+  </table>`;
+
+// ─── Shipment tracking block ──────────────────────────────────────────────────
+const buildTrackingBlock = (shipment, currentStep, order) => {
+  // steps: 0=placed, 1=packed, 2=shipped, 3=in_transit, 4=out_for_delivery, 5=delivered
+  const stepMap = [
+    { key: 0, label: 'Order Placed',    icon: '✓', time: fmtDate(order.created_at) },
+    { key: 1, label: 'Packed',          icon: '✓', time: fmtDate(shipment.packed_at) },
+    { key: 2, label: 'Shipped',         icon: '✓', time: fmtDate(shipment.shipped_at || shipment.picked_up_at) },
+    { key: 3, label: 'In Transit',      icon: '🚚', time: null },
+    { key: 4, label: 'Out for Delivery',icon: '📍', time: null },
+    { key: 5, label: 'Delivered',       icon: '✓', time: fmtDate(shipment.delivered_at) },
+  ];
+
+  const dots = stepMap.map(step => {
+    let state = 'todo';
+    if (step.key < currentStep) state = 'done';
+    else if (step.key === currentStep) state = 'active';
+    return `
+      <td style="text-align:center;vertical-align:top;position:relative;padding:0 2px">
+        ${step.key < stepMap.length - 1 ? `<div style="position:absolute;top:14px;left:50%;width:100%;height:2px;background:${state === 'done' ? '#111' : '#e5e7eb'};z-index:0"></div>` : ''}
+        <div style="position:relative;z-index:1;width:28px;height:28px;border-radius:50%;background:${state === 'done' ? '#111' : state === 'active' ? '#374151' : '#e5e7eb'};color:${state !== 'todo' ? '#fff' : '#9ca3af'};margin:0 auto 4px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;line-height:28px;text-align:center">${state !== 'todo' ? '✓' : '○'}</div>
+        <p style="font-size:10px;font-weight:${state !== 'todo' ? '700' : '400'};color:${state !== 'todo' ? '#111' : '#9ca3af'};margin:0">${step.label}</p>
+        ${step.time && step.time !== '—' ? `<p style="font-size:9px;color:#6b7280;margin:2px 0 0">${step.time}</p>` : ''}
+      </td>`;
+  }).join('');
+
+  const statusLabel = {
+    0: 'Order Placed', 1: 'Packed', 2: 'Shipped', 3: 'In Transit',
+    4: 'Out for Delivery', 5: 'Delivered',
+  }[currentStep] || 'Processing';
+
+  return `
+  <div style="border:1px solid #e5e7eb;border-radius:8px;padding:16px;margin-bottom:24px">
+    ${secHead('🚚', 'Shipment Tracking')}
+    <table cellpadding="0" cellspacing="0" style="width:100%;margin-bottom:16px">
+      <tr valign="top">
+        <td style="width:50%">
+          <table cellpadding="0" cellspacing="0">
+            ${iRow('Shipment ID',    shipment.shipment_id || '—')}
+            ${iRow('Courier Partner', shipment.courier_name || 'Assigned soon')}
+            ${iRow('AWB Number',    shipment.tracking_number || 'Pending')}
+          </table>
+        </td>
+        <td style="width:25%;text-align:center;vertical-align:middle">
+          <p style="font-size:11px;color:#6b7280;margin:0 0 4px">Current Status</p>
+          ${pill(statusLabel, '#2563eb')}
+          ${shipment.estimated_delivery_date ? `<p style="font-size:11px;color:#6b7280;margin:6px 0 2px">Expected Delivery</p><p style="font-size:13px;font-weight:700;color:#111;margin:0">${fmtDateShort(shipment.estimated_delivery_date)}</p>` : ''}
+        </td>
+        <td style="width:25%;text-align:right;vertical-align:middle">
+          <a href="${TRACK_URL}?id=${shipment.shipment_id}" style="display:inline-block;background:#111;color:#fff;padding:10px 18px;border-radius:6px;font-size:12px;font-weight:700;text-decoration:none">Track Your Order →</a>
+          <p style="font-size:10px;color:#9ca3af;margin:6px 0 0">or visit: tracking.norenfastion.shop</p>
+        </td>
+      </tr>
+    </table>
+    <!-- Progress bar -->
+    <div style="background:#f9fafb;border-radius:8px;padding:16px">
+      <table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse">
+        <tr>${dots}</tr>
+      </table>
+    </div>
+  </div>`;
+};
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 1. ORDER CONFIRMED / SHIPMENT CREATED
+// ═══════════════════════════════════════════════════════════════════════════════
+const sendShipmentCreated = async (email, name, shipment, order = {}) => {
+  const subject = `Order Confirmed — #${order.order_id || shipment.order_id}`;
+
+  const progressSteps = [
+    { label: 'Order Placed',     state: 'done',   icon: '✓', time: fmtDate(order.created_at) },
+    { label: 'Payment Confirmed',state: 'done',   icon: '✓', time: fmtDate(order.created_at) },
+    { label: 'Processing',       state: 'active', icon: '📦', time: fmtDate(new Date()) },
+    { label: 'Shipped',          state: 'todo',   icon: '🚚', time: null },
+    { label: 'Out for Delivery', state: 'todo',   icon: '📍', time: null },
+    { label: 'Delivered',        state: 'todo',   icon: '✓', time: null },
+  ];
+
+  const mergedShipment = { ...shipment, courier_name: shipment.courier_name || 'Assigned on dispatch' };
+  const mergedOrder    = { ...order, full_name: name, email };
+
+  const body = `
+    <!-- PROGRESS BAR -->
+    <div style="margin-bottom:28px;background:#f9fafb;border-radius:8px;padding:16px">
+      ${progressBar(progressSteps)}
+    </div>
+    ${buildInfoBlock(mergedOrder, mergedShipment)}
+    ${order.items ? buildProductsBlock(order.items) : ''}
+    ${buildPaymentBlock(mergedOrder)}
+    ${buildTrackingBlock(mergedShipment, 0, mergedOrder)}`;
+
+  const html = masterWrap({
+    headerTitle: 'Order Confirmed',
+    headerSub:   'Thank you for shopping with NOREN.',
+    headerText:  'Your order has been successfully placed and is now being processed.',
+    ctaLabel:    'Track Your Order',
+    ctaUrl:      `${TRACK_URL}?id=${mergedShipment.shipment_id}`,
+    heroImg:     null,
+    body,
+  });
+
   return sendMail(email, subject, html);
 };
 
-// ─── 2. Packed & Ready ─────────────────────────────────────────────────────────
-const sendShipmentPacked = async (email, name, shipment) => {
-  const subject = `Your order is packed & ready to ship — ${shipment.order_id}`;
-  const html = wrap(subject, `
-    <div class="body">
-      <p class="greeting">Hi ${name},</p>
-      <p class="lead">Your order has been packed and is ready for courier pickup.
-        It will be handed over to <strong>${shipment.courier_name || 'our courier partner'}</strong> very soon.</p>
-      ${shipmentCard(shipment)}
-      <div class="timeline">
-        <div class="tl-step"><div class="tl-dot-done">✓</div><div class="tl-label"><strong>Order Confirmed</strong><span>Payment received</span></div></div>
-        <div class="tl-step"><div class="tl-dot-done">✓</div><div class="tl-label"><strong>Packed</strong><span>Your items are securely packed</span></div></div>
-        <div class="tl-step"><div class="tl-dot-active">●</div><div class="tl-label"><strong>Awaiting Pickup</strong><span>Courier pickup scheduled</span></div></div>
-        <div class="tl-step"><div class="tl-dot-todo">○</div><div class="tl-label"><strong>Delivered</strong><span>At your doorstep</span></div></div>
-      </div>
-      ${ctaBtn('Track Your Order', trackUrl(shipment.shipment_id))}
-    </div>`);
+// ═══════════════════════════════════════════════════════════════════════════════
+// 2. PACKED & READY
+// ═══════════════════════════════════════════════════════════════════════════════
+const sendShipmentPacked = async (email, name, shipment, order = {}) => {
+  const subject = `Your Order is Packed & Ready to Ship — #${order.order_id || shipment.order_id}`;
+
+  const mergedShipment = { ...shipment };
+  const mergedOrder    = { ...order, full_name: name, email };
+
+  const progressSteps = [
+    { label: 'Order Placed',     state: 'done',   icon: '✓', time: fmtDate(order.created_at) },
+    { label: 'Payment Confirmed',state: 'done',   icon: '✓', time: null },
+    { label: 'Packed',           state: 'done',   icon: '✓', time: fmtDate(shipment.packed_at) },
+    { label: 'Shipped',          state: 'active', icon: '🚚', time: null },
+    { label: 'Out for Delivery', state: 'todo',   icon: '📍', time: null },
+    { label: 'Delivered',        state: 'todo',   icon: '✓', time: null },
+  ];
+
+  const body = `
+    <div style="margin-bottom:28px;background:#f9fafb;border-radius:8px;padding:16px">
+      ${progressBar(progressSteps)}
+    </div>
+    ${buildInfoBlock(mergedOrder, mergedShipment)}
+    ${buildPaymentBlock(mergedOrder)}
+    ${buildTrackingBlock(mergedShipment, 1, mergedOrder)}`;
+
+  const html = masterWrap({
+    headerTitle: 'Your Order is Packed!',
+    headerSub:   'Get ready — your NOREN order is on its way soon.',
+    headerText:  `Your order has been packed and is awaiting courier pickup.`,
+    ctaLabel:    'Track Your Order',
+    ctaUrl:      `${TRACK_URL}?id=${shipment.shipment_id}`,
+    heroImg:     null,
+    body,
+  });
+
   return sendMail(email, subject, html);
 };
 
-// ─── 3. Dispatched / Picked Up ─────────────────────────────────────────────────
-const sendShipmentDispatched = async (email, name, shipment) => {
-  const subject = `Your order is on its way! 🚚 — ${shipment.order_id}`;
-  const html = wrap(subject, `
-    <div class="body">
-      <p class="greeting">Hi ${name}, your order has been dispatched! 🎉</p>
-      <p class="lead"><strong>${shipment.courier_name || 'Our courier'}</strong> has picked up your package.
-        You can track it in real time using the tracking number below.</p>
-      ${shipmentCard(shipment)}
-      ${shipment.payment_method?.toUpperCase() === 'COD' ? `
-      <div class="info-card" style="border-color:#fbbf24;background:#fffbeb">
-        <p style="font-size:14px;color:#92400e"><strong>💰 Cash on Delivery:</strong>
-          Please keep <strong>${currency(shipment.cod_amount)}</strong> ready for the delivery person.
-          Exact change is appreciated.</p>
-      </div>` : ''}
-      <div class="timeline">
-        <div class="tl-step"><div class="tl-dot-done">✓</div><div class="tl-label"><strong>Order Confirmed</strong></div></div>
-        <div class="tl-step"><div class="tl-dot-done">✓</div><div class="tl-label"><strong>Packed</strong></div></div>
-        <div class="tl-step"><div class="tl-dot-done">✓</div><div class="tl-label"><strong>Dispatched</strong><span>Handed to ${shipment.courier_name || 'courier'}</span></div></div>
-        <div class="tl-step"><div class="tl-dot-active">●</div><div class="tl-label"><strong>In Transit</strong><span>On the way to you</span></div></div>
-        <div class="tl-step"><div class="tl-dot-todo">○</div><div class="tl-label"><strong>Delivered</strong></div></div>
-      </div>
-      ${ctaBtn('Track Live', trackUrl(shipment.shipment_id))}
-    </div>`);
+// ═══════════════════════════════════════════════════════════════════════════════
+// 3. DISPATCHED / PICKED UP BY COURIER
+// ═══════════════════════════════════════════════════════════════════════════════
+const sendShipmentDispatched = async (email, name, shipment, order = {}) => {
+  const subject = `Your Order is On Its Way! 🚚 — #${order.order_id || shipment.order_id}`;
+
+  const mergedShipment = { ...shipment };
+  const mergedOrder    = { ...order, full_name: name, email };
+
+  const progressSteps = [
+    { label: 'Order Placed',     state: 'done', icon: '✓', time: fmtDate(order.created_at) },
+    { label: 'Payment Confirmed',state: 'done', icon: '✓', time: null },
+    { label: 'Packed',           state: 'done', icon: '✓', time: fmtDate(shipment.packed_at) },
+    { label: 'Shipped',          state: 'done', icon: '✓', time: fmtDate(shipment.shipped_at || shipment.picked_up_at) },
+    { label: 'In Transit',       state: 'active', icon: '🚚', time: null },
+    { label: 'Delivered',        state: 'todo', icon: '✓', time: null },
+  ];
+
+  const codNote = shipment.payment_method === 'cod' ? `
+    <div style="border:1px solid #fbbf24;background:#fffbeb;border-radius:8px;padding:14px;margin-bottom:20px">
+      <p style="font-size:13px;color:#92400e;margin:0"><strong>💰 Cash on Delivery Reminder</strong><br/>
+      Please keep <strong>${currency(shipment.cod_amount)}</strong> ready for the delivery person. Exact change is appreciated.</p>
+    </div>` : '';
+
+  const body = `
+    <div style="margin-bottom:28px;background:#f9fafb;border-radius:8px;padding:16px">
+      ${progressBar(progressSteps)}
+    </div>
+    ${codNote}
+    ${buildInfoBlock(mergedOrder, mergedShipment)}
+    ${buildPaymentBlock(mergedOrder)}
+    ${buildTrackingBlock(mergedShipment, 3, mergedOrder)}`;
+
+  const html = masterWrap({
+    headerTitle: 'Your Order is On Its Way!',
+    headerSub:   'Your NOREN order has been dispatched.',
+    headerText:  `${shipment.courier_name || 'Our courier'} has picked up your package and it's heading to you.`,
+    ctaLabel:    'Track Your Order',
+    ctaUrl:      `${TRACK_URL}?id=${shipment.shipment_id}`,
+    heroImg:     null,
+    body,
+  });
+
   return sendMail(email, subject, html);
 };
 
-// ─── 4. Out for Delivery ───────────────────────────────────────────────────────
-const sendOutForDelivery = async (email, name, shipment) => {
-  const subject = `Out for delivery today! 📦 — ${shipment.order_id}`;
-  const html = wrap(subject, `
-    <div class="body">
-      <p class="greeting">Hi ${name}, your package is out for delivery! 🛵</p>
-      <p class="lead">Your NOREN order will be delivered <strong>today</strong>.
-        Please ensure someone is available to receive it.
-        The delivery person will contact you before arriving.</p>
-      ${shipmentCard(shipment)}
-      ${shipment.payment_method?.toUpperCase() === 'COD' ? `
-      <div class="info-card" style="border-color:#ef4444;background:#fef2f2">
-        <p style="font-size:14px;color:#991b1b"><strong>⚠️ COD Reminder:</strong>
-          Please keep exactly <strong>${currency(shipment.cod_amount)}</strong> ready.
-          We accept cash only — please do not pay more than the stated amount.</p>
-      </div>` : ''}
-      <div class="info-card" style="border-color:#22c55e;background:#f0fdf4">
-        <p style="font-size:14px;color:#166534">📞 If you miss the delivery, the courier will reattempt.
-          You can also contact <strong>${BRAND.support}</strong> for assistance.</p>
-      </div>
-      ${ctaBtn('Track Live', trackUrl(shipment.shipment_id))}
-    </div>`);
+// ═══════════════════════════════════════════════════════════════════════════════
+// 4. OUT FOR DELIVERY
+// ═══════════════════════════════════════════════════════════════════════════════
+const sendOutForDelivery = async (email, name, shipment, order = {}) => {
+  const subject = `Out for Delivery Today! 📦 — #${order.order_id || shipment.order_id}`;
+
+  const mergedShipment = { ...shipment };
+  const mergedOrder    = { ...order, full_name: name, email };
+
+  const progressSteps = [
+    { label: 'Order Placed',     state: 'done',   icon: '✓', time: fmtDate(order.created_at) },
+    { label: 'Payment Confirmed',state: 'done',   icon: '✓' },
+    { label: 'Packed',           state: 'done',   icon: '✓' },
+    { label: 'Shipped',          state: 'done',   icon: '✓' },
+    { label: 'Out for Delivery', state: 'active', icon: '📍', time: fmtDate(new Date()) },
+    { label: 'Delivered',        state: 'todo',   icon: '✓' },
+  ];
+
+  const codNote = shipment.payment_method === 'cod' ? `
+    <div style="border:1px solid #ef4444;background:#fef2f2;border-radius:8px;padding:14px;margin-bottom:20px">
+      <p style="font-size:13px;color:#991b1b;margin:0"><strong>⚠️ COD Reminder</strong><br/>
+      Please keep exactly <strong>${currency(shipment.cod_amount)}</strong> ready. We accept cash only.</p>
+    </div>` : '';
+
+  const body = `
+    <div style="margin-bottom:28px;background:#f9fafb;border-radius:8px;padding:16px">
+      ${progressBar(progressSteps)}
+    </div>
+    ${codNote}
+    ${buildInfoBlock(mergedOrder, mergedShipment)}
+    ${buildTrackingBlock(mergedShipment, 4, mergedOrder)}`;
+
+  const html = masterWrap({
+    headerTitle: 'Out for Delivery Today!',
+    headerSub:   'Your NOREN order will arrive today.',
+    headerText:  'Please ensure someone is available to receive your package. The delivery person will contact you.',
+    ctaLabel:    'Track Live',
+    ctaUrl:      `${TRACK_URL}?id=${shipment.shipment_id}`,
+    heroImg:     null,
+    body,
+  });
+
   return sendMail(email, subject, html);
 };
 
-// ─── 5. Delivered ──────────────────────────────────────────────────────────────
-const sendShipmentDelivered = async (email, name, shipment) => {
-  const subject = `Your NOREN order has been delivered! ✅ — ${shipment.order_id}`;
-  const html = wrap(subject, `
-    <div class="body">
-      <p class="greeting">Hi ${name}, your order has been delivered! 🎊</p>
-      <p class="lead">We hope you love your new NOREN fashion pieces.
-        Your package was successfully delivered on <strong>${fmtDate(shipment.delivered_at || new Date())}</strong>.</p>
-      ${shipmentCard({ ...shipment, tracking_number: shipment.tracking_number || '—' })}
-      <div class="info-card" style="border-color:${BRAND.color};background:#f0f9ff">
-        <p style="font-size:14px;color:#075985">
-          💬 <strong>Love your purchase?</strong> Leave a review — your feedback helps us serve you better!<br/><br/>
-          🔄 <strong>Need a return?</strong> We accept returns within 7 days of delivery.
-          Visit <a href="${BRAND.site}/returns" style="color:${BRAND.color}">${BRAND.site}/returns</a>
-          or reply to this email.
-        </p>
-      </div>
-      ${ctaBtn('Shop More at NOREN', BRAND.site)}
-    </div>`);
+// ═══════════════════════════════════════════════════════════════════════════════
+// 5. DELIVERED
+// ═══════════════════════════════════════════════════════════════════════════════
+const sendShipmentDelivered = async (email, name, shipment, order = {}) => {
+  const subject = `Your NOREN Order Has Been Delivered! ✅ — #${order.order_id || shipment.order_id}`;
+
+  const mergedShipment = { ...shipment };
+  const mergedOrder    = { ...order, full_name: name, email };
+
+  const progressSteps = [
+    { label: 'Order Placed',     state: 'done', icon: '✓', time: fmtDate(order.created_at) },
+    { label: 'Payment Confirmed',state: 'done', icon: '✓' },
+    { label: 'Packed',           state: 'done', icon: '✓' },
+    { label: 'Shipped',          state: 'done', icon: '✓' },
+    { label: 'Out for Delivery', state: 'done', icon: '✓' },
+    { label: 'Delivered',        state: 'done', icon: '✓', time: fmtDate(shipment.delivered_at) },
+  ];
+
+  const body = `
+    <div style="margin-bottom:28px;background:#f9fafb;border-radius:8px;padding:16px">
+      ${progressBar(progressSteps)}
+    </div>
+    ${buildInfoBlock(mergedOrder, mergedShipment)}
+    ${order.items ? buildProductsBlock(order.items) : ''}
+    ${buildPaymentBlock(mergedOrder)}
+    ${buildTrackingBlock(mergedShipment, 5, mergedOrder)}
+    <div style="border:1px solid #e5e7eb;border-radius:8px;padding:16px;text-align:center;background:#f9fafb;margin-bottom:16px">
+      <p style="font-size:14px;font-weight:700;color:#111;margin:0 0 6px">Love your purchase? 💬</p>
+      <p style="font-size:13px;color:#6b7280;margin:0 0 12px">Leave a review — your feedback helps us serve you better!</p>
+      <a href="${SITE}/reviews" style="display:inline-block;background:#111;color:#fff;padding:10px 24px;border-radius:6px;font-size:13px;font-weight:600;text-decoration:none">Leave a Review</a>
+    </div>`;
+
+  const html = masterWrap({
+    headerTitle: 'Order Delivered!',
+    headerSub:   'Thank you for shopping with NOREN.',
+    headerText:  `Your order was successfully delivered on ${fmtDateShort(shipment.delivered_at || new Date())}.`,
+    ctaLabel:    'Shop More at NOREN',
+    ctaUrl:      SITE,
+    heroImg:     null,
+    body,
+  });
+
   return sendMail(email, subject, html);
 };
 
-// ─── 6. Delivery Failed / Reattempt ───────────────────────────────────────────
-const sendDeliveryFailed = async (email, name, shipment, attempt = 1) => {
-  const subject = `Delivery attempt ${attempt} failed — ${shipment.order_id}`;
-  const html = wrap(subject, `
-    <div class="body">
-      <p class="greeting">Hi ${name},</p>
-      <p class="lead">We were unable to deliver your package on attempt ${attempt}.
-        Our courier partner <strong>${shipment.courier_name || 'courier'}</strong> will reattempt delivery soon.
-        Please ensure someone is available to receive it.</p>
-      ${shipmentCard(shipment)}
-      <div class="info-card" style="border-color:#ef4444;background:#fef2f2">
-        <p style="font-size:14px;color:#991b1b">
-          ⚠️ If delivery fails 3 times, the package will be returned to us (RTO).
-          Please contact us immediately at <a href="mailto:${BRAND.support}" style="color:#dc2626">${BRAND.support}</a>
-          to reschedule or update your delivery address.
-        </p>
-      </div>
-      ${ctaBtn('Contact Support', `mailto:${BRAND.support}`)}
-    </div>`);
+// ═══════════════════════════════════════════════════════════════════════════════
+// 6. DELIVERY FAILED
+// ═══════════════════════════════════════════════════════════════════════════════
+const sendDeliveryFailed = async (email, name, shipment, order = {}, attempt = 1) => {
+  const subject = `Delivery Attempt ${attempt} Failed — #${order.order_id || shipment.order_id}`;
+  const mergedShipment = { ...shipment };
+  const mergedOrder    = { ...order, full_name: name, email };
+
+  const body = `
+    ${buildInfoBlock(mergedOrder, mergedShipment)}
+    <div style="border:1px solid #fbbf24;background:#fffbeb;border-radius:8px;padding:16px;margin-bottom:20px">
+      <p style="font-size:14px;font-weight:700;color:#92400e;margin:0 0 6px">Delivery Attempt ${attempt} Unsuccessful</p>
+      <p style="font-size:13px;color:#92400e;margin:0">
+        Our courier attempted delivery but was unable to complete it.
+        ${attempt >= 3 ? 'This was the final attempt. The package will now be returned to our warehouse (RTO).' : `A reattempt will be made. If delivery fails 3 times, the package will be returned.`}<br/><br/>
+        Please contact us immediately at <a href="mailto:${SUPPORT_EMAIL}" style="color:#d97706">${SUPPORT_EMAIL}</a>
+        or call <strong>${PHONE}</strong> to reschedule.
+      </p>
+    </div>
+    ${buildTrackingBlock(mergedShipment, 4, mergedOrder)}`;
+
+  const html = masterWrap({
+    headerTitle: `Delivery Attempt ${attempt} Failed`,
+    headerSub:   'We were unable to deliver your package.',
+    headerText:  'Please ensure someone is available for the reattempt or contact us to reschedule.',
+    ctaLabel:    'Contact Support',
+    ctaUrl:      `mailto:${SUPPORT_EMAIL}`,
+    heroImg:     null,
+    body,
+  });
+
   return sendMail(email, subject, html);
 };
 
-// ─── 7. RTO Initiated ──────────────────────────────────────────────────────────
-const sendRTOInitiated = async (email, name, shipment) => {
-  const subject = `Your order is being returned to us — ${shipment.order_id}`;
-  const html = wrap(subject, `
-    <div class="body">
-      <p class="greeting">Hi ${name},</p>
-      <p class="lead">Unfortunately, your package could not be delivered after multiple attempts
-        and has been initiated for return to our warehouse (RTO).
-        We're sorry for the inconvenience.</p>
-      ${shipmentCard(shipment)}
-      <div class="info-card">
-        <p style="font-size:14px;color:#1e293b">
-          <strong>What happens next?</strong><br/>
-          Once we receive the package back at our warehouse, we will process a full refund
-          to your original payment method within 3–5 business days.<br/><br/>
-          If you paid COD, no charge has been deducted.
-          If this was prepaid, your refund will be initiated automatically.
-        </p>
-      </div>
-      ${ctaBtn('Contact Support', `mailto:${BRAND.support}`)}
-    </div>`);
+// ═══════════════════════════════════════════════════════════════════════════════
+// 7. RTO INITIATED
+// ═══════════════════════════════════════════════════════════════════════════════
+const sendRTOInitiated = async (email, name, shipment, order = {}) => {
+  const subject = `Your Order is Being Returned — #${order.order_id || shipment.order_id}`;
+  const mergedShipment = { ...shipment };
+  const mergedOrder    = { ...order, full_name: name, email };
+
+  const body = `
+    ${buildInfoBlock(mergedOrder, mergedShipment)}
+    <div style="border:1px solid #e5e7eb;border-radius:8px;padding:16px;margin-bottom:20px">
+      <p style="font-size:14px;font-weight:700;color:#111;margin:0 0 8px">What happens next?</p>
+      <p style="font-size:13px;color:#374151;margin:0;line-height:1.8">
+        • Package is being returned to our warehouse<br/>
+        • Once received, we will inspect and process your refund<br/>
+        • Refund will be credited within <strong>3–5 business days</strong><br/>
+        • If you paid COD, no charge has been deducted
+      </p>
+    </div>
+    ${buildTrackingBlock(mergedShipment, 2, mergedOrder)}`;
+
+  const html = masterWrap({
+    headerTitle: 'Order Returned (RTO)',
+    headerSub:   'Your package is being returned to our warehouse.',
+    headerText:  'We apologise for the inconvenience. A full refund will be processed shortly.',
+    ctaLabel:    'Contact Support',
+    ctaUrl:      `mailto:${SUPPORT_EMAIL}`,
+    heroImg:     null,
+    body,
+  });
+
   return sendMail(email, subject, html);
 };
 
-// ─── 8. Return Request Received ────────────────────────────────────────────────
-const sendReturnInitiated = async (email, name, shipment, returnId, reason) => {
-  const subject = `Return request received — ${shipment.order_id}`;
-  const html = wrap(subject, `
-    <div class="body">
-      <p class="greeting">Hi ${name},</p>
-      <p class="lead">We've received your return request and our team is reviewing it.
-        You'll hear back from us within 24–48 hours.</p>
-      <div class="info-card">
-        ${infoRow('Return ID',   `<span style="font-family:monospace">${returnId}</span>`)}
-        ${infoRow('Order ID',    `<span style="font-family:monospace">${shipment.order_id}</span>`)}
-        ${infoRow('Shipment ID', `<span style="font-family:monospace">${shipment.shipment_id}</span>`)}
-        ${infoRow('Reason',      reason || 'Not specified')}
-        ${infoRow('Status',      statusPill('Under Review', BRAND.accent))}
-      </div>
-      <div class="info-card" style="border-color:#22c55e;background:#f0fdf4">
-        <p style="font-size:14px;color:#166534">
-          📦 Please keep the original packaging if possible. Our team will arrange a pickup
-          once your return is approved. Do not send the item back without approval.
-        </p>
-      </div>
-      ${ctaBtn('View Return Status', BRAND.site)}
-    </div>`);
+// ═══════════════════════════════════════════════════════════════════════════════
+// 8. RETURN INITIATED BY CUSTOMER
+// ═══════════════════════════════════════════════════════════════════════════════
+const sendReturnInitiated = async (email, name, shipment, returnId, reason, order = {}) => {
+  const subject = `Return Request Received — ${returnId}`;
+  const mergedShipment = { ...shipment };
+  const mergedOrder    = { ...order, full_name: name, email };
+
+  const body = `
+    <div style="border:1px solid #e5e7eb;border-radius:8px;padding:16px;margin-bottom:24px">
+      ${secHead('🔄', 'Return Request Details')}
+      <table cellpadding="0" cellspacing="0" style="width:100%">
+        ${iRow('Return ID',   `<strong>${returnId}</strong>`)}
+        ${iRow('Order ID',    shipment.order_id || '—')}
+        ${iRow('Shipment ID', shipment.shipment_id || '—')}
+        ${iRow('Reason',      reason || 'Not specified')}
+        ${iRow('Status',      `<span style="display:inline-block;padding:2px 10px;border-radius:12px;font-size:11px;font-weight:700;background:#fef9c320;color:#a16207;border:1px solid #fbbf2440">Under Review</span>`)}
+      </table>
+    </div>
+    <div style="border:1px solid #22c55e30;background:#f0fdf4;border-radius:8px;padding:16px;margin-bottom:20px">
+      <p style="font-size:13px;color:#166534;margin:0"><strong>📦 Important:</strong><br/>
+      Keep the product in its original packaging. Our team will arrange pickup once your return is approved.
+      <strong>Do not send the item without approval.</strong></p>
+    </div>`;
+
+  const html = masterWrap({
+    headerTitle: 'Return Request Received',
+    headerSub:   'We have received your return request.',
+    headerText:  'Our team is reviewing your request. You will hear back within 24–48 hours.',
+    ctaLabel:    'View Return Status',
+    ctaUrl:      SITE,
+    heroImg:     null,
+    body,
+  });
+
   return sendMail(email, subject, html);
 };
 
-// ─── 9. Return Approved ────────────────────────────────────────────────────────
-const sendReturnApproved = async (email, name, shipment, returnId) => {
-  const subject = `Your return has been approved ✅ — ${returnId}`;
-  const html = wrap(subject, `
-    <div class="body">
-      <p class="greeting">Hi ${name},</p>
-      <p class="lead">Great news — your return request has been <strong>approved</strong>!
-        Our team will arrange a pickup from your delivery address. Please keep the item
-        in its original condition and packaging.</p>
-      <div class="info-card">
-        ${infoRow('Return ID',   returnId)}
-        ${infoRow('Order ID',    shipment.order_id)}
-        ${infoRow('Shipment ID', shipment.shipment_id)}
-        ${infoRow('Status',      statusPill('Approved ✓', '#22c55e'))}
-      </div>
-      <div class="info-card">
-        <p style="font-size:14px;color:#1e293b"><strong>Next steps:</strong><br/>
-          1. Keep the product packed &amp; ready for pickup<br/>
-          2. Our courier will contact you to schedule pickup<br/>
-          3. Refund will be processed once we inspect the item (3–5 business days)
-        </p>
-      </div>
-      ${ctaBtn('Contact Support', `mailto:${BRAND.support}`)}
-    </div>`);
+// ═══════════════════════════════════════════════════════════════════════════════
+// 9. RETURN APPROVED
+// ═══════════════════════════════════════════════════════════════════════════════
+const sendReturnApproved = async (email, name, shipment, returnId, order = {}) => {
+  const subject = `Your Return Has Been Approved ✅ — ${returnId}`;
+  const mergedShipment = { ...shipment };
+  const mergedOrder    = { ...order, full_name: name, email };
+
+  const body = `
+    <div style="border:1px solid #22c55e;border-radius:8px;padding:16px;margin-bottom:24px;background:#f0fdf4">
+      ${secHead('✅', 'Return Approved')}
+      <table cellpadding="0" cellspacing="0" style="width:100%">
+        ${iRow('Return ID',   returnId)}
+        ${iRow('Order ID',    shipment.order_id || '—')}
+        ${iRow('Shipment ID', shipment.shipment_id || '—')}
+        ${iRow('Status', `<span style="display:inline-block;padding:2px 10px;border-radius:12px;font-size:11px;font-weight:700;background:#22c55e20;color:#16a34a;border:1px solid #22c55e40">Approved ✓</span>`)}
+      </table>
+    </div>
+    <div style="border:1px solid #e5e7eb;border-radius:8px;padding:16px;margin-bottom:20px">
+      <p style="font-size:14px;font-weight:700;color:#111;margin:0 0 8px">Next Steps</p>
+      <p style="font-size:13px;color:#374151;margin:0;line-height:1.8">
+        1. Keep the product packed &amp; ready for pickup<br/>
+        2. Our courier will contact you to schedule pickup<br/>
+        3. Refund will be processed once we inspect the item (3–5 business days)
+      </p>
+    </div>`;
+
+  const html = masterWrap({
+    headerTitle: 'Return Approved!',
+    headerSub:   'Your return request has been approved.',
+    headerText:  'Our courier will arrange a pickup from your address. Please have the item ready.',
+    ctaLabel:    'Contact Support',
+    ctaUrl:      `mailto:${SUPPORT_EMAIL}`,
+    heroImg:     null,
+    body,
+  });
+
   return sendMail(email, subject, html);
 };
 
-// ─── 10. Shipment Cancelled ────────────────────────────────────────────────────
-const sendShipmentCancelled = async (email, name, shipment, reason) => {
-  const subject = `Your order shipment has been cancelled — ${shipment.order_id}`;
-  const html = wrap(subject, `
-    <div class="body">
-      <p class="greeting">Hi ${name},</p>
-      <p class="lead">Your shipment has been cancelled. We apologise for any inconvenience.
-        If you paid online, your refund will be processed within 5–7 business days.</p>
-      <div class="info-card">
-        ${infoRow('Shipment ID',          shipment.shipment_id)}
-        ${infoRow('Order ID',             shipment.order_id)}
-        ${infoRow('Cancellation Reason',  reason || 'As requested')}
-        ${infoRow('Status',               statusPill('Cancelled', '#ef4444'))}
-      </div>
-      ${ctaBtn('Shop Again at NOREN', BRAND.site)}
-    </div>`);
+// ═══════════════════════════════════════════════════════════════════════════════
+// 10. SHIPMENT CANCELLED
+// ═══════════════════════════════════════════════════════════════════════════════
+const sendShipmentCancelled = async (email, name, shipment, reason, order = {}) => {
+  const subject = `Your Shipment Has Been Cancelled — #${order.order_id || shipment.order_id}`;
+  const mergedShipment = { ...shipment };
+  const mergedOrder    = { ...order, full_name: name, email };
+
+  const body = `
+    ${buildInfoBlock(mergedOrder, mergedShipment)}
+    <div style="border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;padding:16px;margin-bottom:20px">
+      <p style="font-size:14px;font-weight:700;color:#991b1b;margin:0 0 6px">Cancellation Reason</p>
+      <p style="font-size:13px;color:#991b1b;margin:0">${reason || 'As requested'}</p>
+    </div>
+    <div style="border:1px solid #e5e7eb;border-radius:8px;padding:16px;margin-bottom:20px">
+      <p style="font-size:13px;color:#374151;margin:0">
+        If you paid online, your refund will be processed to your original payment method within <strong>5–7 business days</strong>.
+        For queries, contact us at <a href="mailto:${SUPPORT_EMAIL}" style="color:#111">${SUPPORT_EMAIL}</a>
+      </p>
+    </div>`;
+
+  const html = masterWrap({
+    headerTitle: 'Shipment Cancelled',
+    headerSub:   'Your shipment has been cancelled.',
+    headerText:  'We apologise for the inconvenience. Any paid amount will be refunded shortly.',
+    ctaLabel:    'Shop Again at NOREN',
+    ctaUrl:      SITE,
+    heroImg:     null,
+    body,
+  });
+
   return sendMail(email, subject, html);
 };
 
