@@ -307,6 +307,96 @@ const OrderItemCard = ({ item }) => (
   </div>
 );
 
+// ── Address Picker Card ───────────────────────────────────────────────────────
+// Renders inline in chat so user can tap one address to confirm delivery
+const AddressPickerCard = ({ addresses, product, onSelect }) => (
+  <div style={{ marginTop: '18px' }}>
+    {/* Product summary */}
+    {product && (
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '12px',
+        padding: '12px 14px',
+        backgroundColor: '#f5f0e8',
+        borderRadius: '10px',
+        marginBottom: '14px',
+        border: '1px solid #e6e0d8',
+      }}>
+        {product.image && (
+          <img src={product.image} alt={product.name}
+            style={{ width: '52px', height: '52px', objectFit: 'cover', borderRadius: '6px', flexShrink: 0 }}
+            onError={e => { e.target.style.display = 'none'; }}
+          />
+        )}
+        <div>
+          <p style={{ fontSize: '13px', fontWeight: 700, color: '#1a1a18', margin: '0 0 3px' }}>{product.name}</p>
+          <p style={{ fontSize: '14px', fontWeight: 700, color: '#c9a96e', margin: 0 }}>₹{product.final_price}</p>
+        </div>
+      </div>
+    )}
+
+    <p style={{
+      fontSize: '12px', fontWeight: 700, color: '#5a5750',
+      letterSpacing: '0.08em', textTransform: 'uppercase',
+      margin: '0 0 10px',
+    }}>
+      Choose delivery address
+    </p>
+
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      {addresses.map((addr) => (
+        <button
+          key={addr.id}
+          onClick={() => onSelect(addr)}
+          style={{
+            width: '100%',
+            textAlign: 'left',
+            padding: '14px 16px',
+            backgroundColor: '#fff',
+            border: `1.5px solid ${addr.is_default ? '#c9a96e' : '#e6e0d8'}`,
+            borderRadius: '10px',
+            cursor: 'pointer',
+            transition: 'all 0.2s',
+            boxShadow: addr.is_default ? '0 2px 10px rgba(201,169,110,0.12)' : 'none',
+            position: 'relative',
+          }}
+          onMouseEnter={e => {
+            e.currentTarget.style.borderColor = '#c9a96e';
+            e.currentTarget.style.boxShadow = '0 4px 14px rgba(201,169,110,0.15)';
+            e.currentTarget.style.transform = 'translateY(-1px)';
+          }}
+          onMouseLeave={e => {
+            e.currentTarget.style.borderColor = addr.is_default ? '#c9a96e' : '#e6e0d8';
+            e.currentTarget.style.boxShadow = addr.is_default ? '0 2px 10px rgba(201,169,110,0.12)' : 'none';
+            e.currentTarget.style.transform = 'translateY(0)';
+          }}
+        >
+          {addr.is_default && (
+            <span style={{
+              position: 'absolute', top: '8px', right: '10px',
+              fontSize: '10px', fontWeight: 700, letterSpacing: '0.1em',
+              textTransform: 'uppercase', color: '#c9a96e',
+              backgroundColor: '#fdf8f0', padding: '2px 7px', borderRadius: '20px',
+              border: '1px solid #e8d5a8',
+            }}>Default</span>
+          )}
+          <p style={{ fontSize: '13px', fontWeight: 700, color: '#1a1a18', margin: '0 0 4px' }}>
+            {addr.full_name}
+          </p>
+          <p style={{ fontSize: '12px', color: '#5a5750', margin: '0 0 3px', lineHeight: 1.5 }}>
+            {addr.address}{addr.landmark ? `, ${addr.landmark}` : ''}
+          </p>
+          <p style={{ fontSize: '12px', color: '#5a5750', margin: '0 0 5px' }}>
+            {addr.city}, {addr.state} – {addr.pincode}
+          </p>
+          <p style={{ fontSize: '12px', color: '#9e9a94', margin: 0 }}>📞 {addr.mobile}</p>
+        </button>
+      ))}
+    </div>
+  </div>
+);
+
 export default function ChatBot() {
   const { user } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
@@ -325,6 +415,7 @@ export default function ChatBot() {
     'What\'s your return policy?',
   ]);
   const [popularProducts, setPopularProducts] = useState([]);
+  const [pendingOrder, setPendingOrder] = useState(null); // { productQuery, qty, size } waiting for address pick
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -436,6 +527,19 @@ export default function ChatBot() {
       };
       setMessages(prev => [...prev, assistantMessage]);
 
+      // If AI is asking user to pick an address, store the pending order details
+      if (response.data.context?.type === 'address_choice') {
+        // Extract what product/query the user was ordering so we can re-submit after address pick
+        const productQueryMatch = userMessage.match(
+          /(?:order|buy|purchase|place\s+order\s+for|i\s+want\s+to\s+(?:buy|order))\s+(.+)/i
+        );
+        setPendingOrder({
+          productQuery: response.data.context.data?.productQuery || productQueryMatch?.[1] || userMessage,
+          qty: 1,
+          size: null,
+        });
+      }
+
     } catch (error) {
       console.error('Chatbot error:', error);
       const errorMessage = {
@@ -455,6 +559,52 @@ export default function ChatBot() {
   const handleSuggestionClick = (suggestion) => {
     setInput(suggestion);
     setTimeout(() => handleSend(), 100);
+  };
+
+  // Called when user taps one of the address cards in the AddressPickerCard
+  const handleAddressSelect = async (addr) => {
+    if (!pendingOrder) return;
+
+    const { productQuery, qty, size } = pendingOrder;
+    setPendingOrder(null);
+
+    // Show "confirming…" user-side message
+    const confirmMsg = {
+      role: 'user',
+      content: `Deliver to: ${addr.full_name}, ${addr.address}, ${addr.city}, ${addr.state} – ${addr.pincode}`,
+      timestamp: new Date().toISOString(),
+    };
+    setMessages(prev => [...prev, confirmMsg]);
+    setIsLoading(true);
+
+    try {
+      const token = localStorage.getItem('noren_token');
+      const response = await axios.post(
+        `${API_URL}/chatbot/place-order`,
+        { productQuery, qty, size, addressId: addr.id },
+        { headers: { Authorization: `Bearer ${token}` }, timeout: 30000 }
+      );
+
+      const data = response.data;
+      const aiMsg = {
+        role: 'assistant',
+        content: data.message || (data.success ? '🎉 Order placed!' : 'Something went wrong.'),
+        timestamp: new Date().toISOString(),
+        context: data.success
+          ? { type: 'order_placed', data: data.order }
+          : { type: 'order_error', data: {} },
+      };
+      setMessages(prev => [...prev, aiMsg]);
+    } catch (err) {
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        content: 'Sorry, I had trouble placing your order. Please try again or visit the shop directly.',
+        timestamp: new Date().toISOString(),
+        isError: true,
+      }]);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleKeyPress = (e) => {
@@ -826,6 +976,15 @@ export default function ChatBot() {
                           </a>
                         </div>
                       </div>
+                    )}
+
+                    {/* Address Picker — shown when user has multiple saved addresses */}
+                    {msg.context && msg.context.type === 'address_choice' && msg.context.data?.addresses?.length > 0 && (
+                      <AddressPickerCard
+                        addresses={msg.context.data.addresses}
+                        product={msg.context.data.product}
+                        onSelect={handleAddressSelect}
+                      />
                     )}
 
                     {/* Email Sent Confirmation */}

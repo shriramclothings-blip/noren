@@ -2,7 +2,7 @@
 
 const express = require('express');
 const router = express.Router();
-const { chat, getSuggestions, sendProductEmail, placeAIOrder } = require('../controllers/chatbotController');
+const { chat, getSuggestions, sendProductEmail, placeAIOrder, getMyAddresses } = require('../controllers/chatbotController');
 const { auth, optionalAuth } = require('../middleware/auth');
 
 /**
@@ -34,5 +34,12 @@ router.post('/send-product-email', sendProductEmail);
  * Body: { productQuery: string, qty?: number, size?: string, addressOverride?: object }
  */
 router.post('/place-order', auth, placeAIOrder);
+
+/**
+ * GET /api/chatbot/my-addresses
+ * Returns the logged-in user's saved address book for the in-chat address picker.
+ * Requires JWT authentication.
+ */
+router.get('/my-addresses', auth, getMyAddresses);
 
 module.exports = router;

@@ -677,18 +677,65 @@ async function fetchUserAddresses(userId) {
 }
 
 /**
- * Place a COD order on behalf of a logged-in user via AI.
- * productQuery: free-text product name/id the user wants to order
- * qty: quantity (default 1)
- * Returns { success, orderId, message, order }
+ * Fetch all saved addresses for a user from src_addresses.
+ * Falls back to last order address, then profile phone/name.
+ * Returns { saved: [], defaultAddr, lastOrder, profile }
  */
-async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQuery, qty = 1, size, addressOverride }) {
+async function fetchUserAddresses(userId) {
+  try {
+    // Saved address book (sorted: default first, then newest)
+    const savedRes = await pool.query(
+      `SELECT id, full_name, mobile, address, city, state, pincode, landmark, is_default
+       FROM src_addresses
+       WHERE user_id = $1
+       ORDER BY is_default DESC, created_at DESC`,
+      [userId]
+    );
+
+    // Last used address from orders (fallback)
+    const lastOrderRes = await pool.query(
+      `SELECT full_name, mobile, address, city, state, pincode, landmark
+       FROM src_orders
+       WHERE user_id = $1 AND address IS NOT NULL
+       ORDER BY created_at DESC LIMIT 1`,
+      [userId]
+    );
+
+    // Basic profile info (name + phone)
+    const profileRes = await pool.query(
+      `SELECT name, phone, email FROM src_users WHERE id = $1`,
+      [userId]
+    );
+
+    const saved = savedRes.rows;
+    const defaultAddr = saved.find(a => a.is_default) || saved[0] || null;
+    const lastOrder  = lastOrderRes.rows[0] || null;
+    const profile    = profileRes.rows[0]   || null;
+
+    return { saved, defaultAddr, lastOrder, profile };
+  } catch (err) {
+    console.error('fetchUserAddresses error:', err.message);
+    return { saved: [], defaultAddr: null, lastOrder: null, profile: null };
+  }
+}
+
+/**
+ * Place a COD order on behalf of a logged-in user via AI.
+ * productQuery : free-text product name the user wants to order
+ * qty          : quantity (default 1)
+ * addressId    : ID from src_addresses (user confirmed this one)
+ * addressOverride : raw address object (manual entry fallback)
+ * Returns { success, orderId, message, order }
+ *      OR { needsAddressChoice, addresses, product }  — when we need the user to pick
+ *      OR { needsAddress, product }                   — no addresses on file at all
+ */
+async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQuery, qty = 1, size, addressId, addressOverride }) {
   if (!userId) {
     return { success: false, message: 'You need to be logged in to place an order. Please sign in first.' };
   }
 
   try {
-    // Find the product
+    // ── 1. Find product ───────────────────────────────────────────────────────
     const products = await fetchSpecificProduct(productQuery);
     if (!products || products.length === 0) {
       return {
@@ -698,17 +745,15 @@ async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQ
     }
     const product = products[0];
 
-    // Check stock — look for available variants
+    // ── 2. Pick variant / size ────────────────────────────────────────────────
     const variantRes = await pool.query(
       `SELECT pv.id, pv.size, pv.stock, pv.price
        FROM src_product_variants pv
        WHERE pv.product_id = $1 AND pv.stock >= $2
-       ORDER BY pv.stock DESC
-       LIMIT 1`,
+       ORDER BY pv.stock DESC LIMIT 1`,
       [product.id, qty]
     );
 
-    // If specific size requested, search for that size
     let chosenVariant = null;
     if (size) {
       const sizeRes = await pool.query(
@@ -720,29 +765,58 @@ async function placeOrderByAI({ userId, userEmail, userName, userPhone, productQ
       );
       chosenVariant = sizeRes.rows[0] || null;
     }
-    if (!chosenVariant) {
-      chosenVariant = variantRes.rows[0] || null;
-    }
+    if (!chosenVariant) chosenVariant = variantRes.rows[0] || null;
 
-    // Resolve address
+    // ── 3. Resolve delivery address ───────────────────────────────────────────
     const userAddr = await fetchUserAddresses(userId);
-    const addr = addressOverride || userAddr.lastOrder || userAddr.profile;
+    let addr = null;
 
-    if (!addr || !addr.address || !addr.city || !addr.state || !addr.pincode) {
-      return {
-        success: false,
-        needsAddress: true,
-        message: `I found "${product.name}" (₹${product.final_price})! To place your order, I need your delivery address. Please provide: Street Address, City, State, Pincode, and Mobile Number.`,
-        product,
-      };
+    if (addressOverride && addressOverride.address) {
+      // Caller passed a fully-formed address object directly
+      addr = addressOverride;
+    } else if (addressId) {
+      // User picked a specific saved address by ID
+      addr = userAddr.saved.find(a => String(a.id) === String(addressId)) || null;
+      if (!addr) {
+        return { success: false, message: 'That address was not found in your profile. Please choose again.' };
+      }
+    } else {
+      // No address specified yet — decide what to do
+      if (userAddr.saved.length > 1) {
+        // Multiple saved addresses → ask user to choose
+        return {
+          success: false,
+          needsAddressChoice: true,
+          addresses: userAddr.saved,
+          product,
+          message: `I found **${product.name}** (₹${product.final_price})! 🎉\n\nYou have ${userAddr.saved.length} saved addresses. Which one should I deliver to?`,
+        };
+      } else if (userAddr.saved.length === 1) {
+        // Exactly one saved address — use it directly (no need to ask)
+        addr = userAddr.saved[0];
+      } else if (userAddr.defaultAddr) {
+        addr = userAddr.defaultAddr;
+      } else if (userAddr.lastOrder) {
+        // Fall back to last order address
+        addr = userAddr.lastOrder;
+      } else {
+        // No address anywhere — ask the user to add one
+        return {
+          success: false,
+          needsAddress: true,
+          product,
+          message: `I found **${product.name}** (₹${product.final_price})! 🎉\n\nI couldn't find any saved address in your profile. Please add one at **My Profile → Addresses**, then come back and I'll place the order instantly!`,
+        };
+      }
     }
 
-    const mobile = addr.mobile || addr.phone || userPhone || '';
+    // ── 4. Build line items & totals ─────────────────────────────────────────
+    const mobile    = addr.mobile || addr.phone || userPhone || '';
     const full_name = addr.full_name || addr.name || userName || 'Customer';
     const itemPrice = chosenVariant?.price || product.final_price || product.price;
-    const delivery_charge = 0; // Free delivery by default for AI orders
-    const subtotal = itemPrice * qty;
-    const total = subtotal + delivery_charge;
+    const delivery_charge = 0;
+    const subtotal  = itemPrice * qty;
+    const total     = subtotal + delivery_charge;
 
     // Build order items
     const items = [{
@@ -1192,8 +1266,26 @@ const chat = async (req, res) => {
         productQuery,
         qty: 1,
         size: sizeHint,
+        addressId: user_context.selected_address_id || null,
       });
 
+      // Multiple addresses saved — ask user to pick one
+      if (orderResult.needsAddressChoice) {
+        return res.json({
+          response: orderResult.message,
+          context: {
+            type: 'address_choice',
+            data: {
+              addresses: orderResult.addresses,
+              product: orderResult.product,
+              productQuery,
+            },
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      // No address on file at all — send to profile
       if (orderResult.needsAddress) {
         return res.json({
           response: orderResult.message,
@@ -1674,28 +1766,28 @@ const sendProductEmail = async (req, res) => {
 // Called directly from the chatbot for order confirmation flow
 // Requires JWT authentication (user must be logged in)
 const placeAIOrder = async (req, res) => {
-  const { productQuery, qty = 1, size, addressOverride } = req.body;
+  const { productQuery, qty = 1, size, addressId, addressOverride } = req.body;
 
   if (!productQuery || typeof productQuery !== 'string') {
     return res.status(400).json({ success: false, message: 'Product name or query is required.' });
   }
 
   try {
-    const userId = req.user?.id;
+    const userId    = req.user?.id;
     const userEmail = req.user?.email;
-    const userName = req.user?.name || 'Customer';
+    const userName  = req.user?.name || 'Customer';
     const userPhone = req.user?.phone || '';
 
     if (!userId) {
-      return res.status(401).json({
-        success: false,
-        message: 'Please log in to place an order.',
-      });
+      return res.status(401).json({ success: false, message: 'Please log in to place an order.' });
     }
 
     const result = await placeOrderByAI({
       userId, userEmail, userName, userPhone,
-      productQuery, qty: parseInt(qty) || 1, size,
+      productQuery,
+      qty: parseInt(qty) || 1,
+      size,
+      addressId: addressId || null,
       addressOverride,
     });
 
@@ -1706,6 +1798,14 @@ const placeAIOrder = async (req, res) => {
         order: result.order,
         orderId: result.orderId,
       });
+    } else if (result.needsAddressChoice) {
+      return res.status(200).json({
+        success: false,
+        needsAddressChoice: true,
+        message: result.message,
+        addresses: result.addresses,
+        product: result.product,
+      });
     } else if (result.needsAddress) {
       return res.status(200).json({
         success: false,
@@ -1714,18 +1814,29 @@ const placeAIOrder = async (req, res) => {
         product: result.product,
       });
     } else {
-      return res.status(400).json({
-        success: false,
-        message: result.message,
-      });
+      return res.status(400).json({ success: false, message: result.message });
     }
   } catch (err) {
     console.error('placeAIOrder endpoint error:', err.message);
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to place order. Please try again.',
-    });
+    return res.status(500).json({ success: false, message: 'Failed to place order. Please try again.' });
   }
 };
 
-module.exports = { chat, getSuggestions, sendProductEmail, placeAIOrder };
+// ── Return current user's saved addresses for the in-chat address picker ─────
+const getMyAddresses = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, full_name, mobile, address, city, state, pincode, landmark, is_default
+       FROM src_addresses
+       WHERE user_id = $1
+       ORDER BY is_default DESC, created_at DESC`,
+      [req.user.id]
+    );
+    res.json({ addresses: result.rows });
+  } catch (err) {
+    console.error('getMyAddresses error:', err.message);
+    res.status(500).json({ message: 'Could not fetch addresses.' });
+  }
+};
+
+module.exports = { chat, getSuggestions, sendProductEmail, placeAIOrder, getMyAddresses };
