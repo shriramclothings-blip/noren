@@ -203,7 +203,7 @@ async function fetchOrderDetails(orderId) {
     
     // First try exact match, then partial match
     let result = await pool.query(
-      `SELECT o.order_id, o.status, o.payment_status, o.total, o.subtotal, 
+      `SELECT o.id, o.order_id, o.status, o.payment_status, o.total, o.subtotal, 
               o.delivery_charge, o.discount_amount, o.full_name, o.mobile, 
               o.address, o.city, o.state, o.pincode, o.created_at, o.updated_at,
               o.tracking_id, o.courier_name, o.estimated_delivery, o.notes
@@ -219,7 +219,7 @@ async function fetchOrderDetails(orderId) {
     if (result.rows.length === 0) {
       console.log(`🔄 Trying partial match for: ${orderId}`);
       result = await pool.query(
-        `SELECT o.order_id, o.status, o.payment_status, o.total, o.subtotal, 
+        `SELECT o.id, o.order_id, o.status, o.payment_status, o.total, o.subtotal, 
                 o.delivery_charge, o.discount_amount, o.full_name, o.mobile, 
                 o.address, o.city, o.state, o.pincode, o.created_at, o.updated_at,
                 o.tracking_id, o.courier_name, o.estimated_delivery, o.notes
