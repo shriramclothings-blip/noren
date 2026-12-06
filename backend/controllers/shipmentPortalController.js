@@ -608,19 +608,12 @@ const createShipment = async (req, res) => {
 
     // Create audit log
     await client.query(
-      `INSERT INTO src_shipment_audit_logs (
-        shipment_id, action_type, action_category, performed_by,
-        performed_by_role, performed_by_name, change_summary, created_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())`,
-      [
-        newShipment.id,
-        'created',
-        'shipment',
-        req.user.id,
-        req.user.role,
-        req.user.name,
-        'Shipment created',
-      ]
+      `INSERT INTO src_shipment_audit_logs
+         (shipment_id, action_type, action_category, performed_by,
+          performed_by_role, performed_by_name, change_summary, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())`,
+      [newShipment.id, 'created', 'shipment', req.user.id,
+       req.user.role, req.user.name, 'Shipment created']
     );
 
     await client.query('COMMIT');
