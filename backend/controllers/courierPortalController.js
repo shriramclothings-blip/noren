@@ -8,7 +8,7 @@ async function addTracking(client, shipment_id, status, description, location, c
   await client.query(
     `INSERT INTO src_shipment_tracking_events
        (shipment_id, status, description, location, city, state, event_source, updated_by, event_timestamp, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,'portal',$7,NOW(),NOW())`,
+     VALUES ($1,$2,$3,$4,$5,$6,'manual',$7,NOW(),NOW())`,
     [shipment_id, status, description, location || null, city || null, state || null, updated_by || null]);
 }
 
