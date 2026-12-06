@@ -1,26 +1,76 @@
 @echo off
-echo ========================================
-echo   SHRI RAM CLOTHINGS - Starting Servers
-echo ========================================
+REM ═══════════════════════════════════════════════════════════════════════════════
+REM NOREN Shipment & Logistics Portal - Startup Script
+REM ═══════════════════════════════════════════════════════════════════════════════
+
+title NOREN Shipment Portal
 
 echo.
-echo [1/2] Starting Backend...
-start "SRC Backend" cmd /k "cd /d %~dp0backend && npm run dev"
-
-timeout /t 3 /nobreak >nul
-
-echo [2/3] Starting Main Frontend...
-start "SRC Frontend" cmd /k "cd /d %~dp0frontend && npm run dev"
-
-echo [3/3] Starting Noren Messaging Frontend...
-start "Noren Messaging Frontend" cmd /k "cd /d %~dp0noren-messaging-frontend && npm run dev"
-
+echo ╔══════════════════════════════════════════════════════════════╗
+echo ║   NOREN SHIPMENT ^& LOGISTICS PORTAL                          ║
+echo ║   Starting Development Server...                             ║
+echo ╚══════════════════════════════════════════════════════════════╝
 echo.
-echo ========================================
-echo  Backend         : http://localhost:5000
-echo  Main Frontend   : http://localhost:5173
-echo  Admin Panel     : http://localhost:5173/admin
-echo  Noren Messaging : http://localhost:5175
-echo ========================================
+
+REM Check if Node.js is installed
+where node >nul 2>&1
+if %ERRORLEVEL% NEQ 0 (
+    echo ❌ ERROR: Node.js is not installed!
+    echo.
+    echo Please install Node.js from: https://nodejs.org
+    echo Recommended version: 20.x LTS
+    pause
+    exit /b 1
+)
+
+echo ✅ Node.js detected: 
+node --version
 echo.
+
+REM Navigate to shipment-portal directory
+cd /d "%~dp0shipment-portal"
+
+REM Check if node_modules exists
+if not exist "node_modules\" (
+    echo 📦 Installing dependencies...
+    echo This may take a few minutes on first run...
+    echo.
+    call npm install
+    if %ERRORLEVEL% NEQ 0 (
+        echo.
+        echo ❌ Failed to install dependencies!
+        pause
+        exit /b 1
+    )
+    echo.
+    echo ✅ Dependencies installed successfully!
+    echo.
+)
+
+REM Check if .env file exists
+if not exist ".env" (
+    echo ⚠️  WARNING: .env file not found!
+    echo Creating from .env.example...
+    copy .env.example .env >nul
+    echo ✅ Created .env file
+    echo.
+)
+
+echo ══════════════════════════════════════════════════════════════
+echo 🚀 Starting Shipment Portal...
+echo ══════════════════════════════════════════════════════════════
+echo.
+echo 📍 Backend API: https://noren-iqk3.onrender.com
+echo 📍 Portal will open at: http://localhost:5174
+echo.
+echo Press Ctrl+C to stop the server
+echo ══════════════════════════════════════════════════════════════
+echo.
+
+REM Start the development server
+call npm run dev
+
+REM If npm run dev exits
+echo.
+echo Portal server stopped.
 pause
